@@ -71,7 +71,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile)
 		if u.sessionID != a.sessionID {
 			r := a.otherReturns[u.sessionID]
-			draft, independent := submittedDraft(u.text, u.images)
+			draft, independent := submittedDraft(u.permission.current(u.text), u.images)
 			r.holdPromptImages(u.text, independent, -1)
 			if refused || (u.menuAttempt == 0 && !u.woken && errors.Is(u.err, remote.ErrSessionBusy)) {
 				r.holdReturn(queueResult{text: draft, images: u.images})
@@ -81,7 +81,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		}
 		a.curAssistant = nil
 		defer a.restoreHeldReturn()
-		draft, independent := submittedDraft(u.text, u.images)
+		draft, independent := submittedDraft(u.permission.current(u.text), u.images)
 		a.holdPromptImages(u.text, independent, -1)
 		if refused {
 			a.chat.RemoveChild(u.row)
@@ -102,7 +102,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				return
 			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend)
+			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend, u.permission)
 			u.finishSend = nil
 			return
 		}

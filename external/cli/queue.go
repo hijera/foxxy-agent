@@ -153,6 +153,7 @@ func (a *App) submitQueueChoiceParts(text string, alternate bool, images []acp.I
 			}
 			a.pendingQueueImages = append(a.pendingQueueImages, images...)
 		} else {
+			a.pendingQueuePermission = a.promptPermission(text)
 			a.pendingQueueImages = images
 		}
 		a.pendingQueueText, a.pendingQueueAlternate = text, alternate
@@ -201,14 +202,18 @@ const maxMenuPromptAttempts = 2
 // would queue behind is already over, it is the next turn's prompt instead
 // (promptAfterTurn).
 func (a *App) submitMenuPrompt(text string) {
+	a.dispatchMenuPrompt(text, 1)
+}
+
+func (a *App) dispatchMenuPrompt(text string, attempt int) {
 	if a.turnActive || a.remoteTurnActive {
-		a.enqueuePromptParts(text, session.QueueModeAfterTurn, false, nil, 1)
+		a.enqueuePromptParts(text, session.QueueModeAfterTurn, false, nil, attempt)
 		return
 	}
 	if a.busyWithLocalShell() {
 		return
 	}
-	a.sendPrompt(text, nil, 1)
+	a.sendPrompt(text, nil, attempt)
 }
 
 // heldPrompt is a menu's prompt waiting for the end of the turn the console
@@ -254,20 +259,29 @@ func (a *App) flushPromptsAfterTurn() {
 // travel with the message rather than being named and dropped - a terminal
 // draft is text only, but the queue holds either.
 func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
-	if menuAttempt == 0 && a.waitForSettings(text, images, func(body string, files []acp.ImagePartRef) {
-		a.enqueuePromptParts(body, mode, savePreference, files, 0)
+	a.queueAfterSettings(text, mode, savePreference, images, menuAttempt, a.promptPermission(text))
+}
+
+func (a *App) queueAfterSettings(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, permission promptPermission) {
+	if a.waitForSettings(text, images, menuAttempt != 0, permission, func(body string, files []acp.ImagePartRef) {
+		if menuAttempt != 0 {
+			a.dispatchMenuPrompt(body, menuAttempt)
+		} else {
+			a.queueAfterSettings(body, mode, savePreference, files, 0, permission)
+		}
 	}) {
 		return
 	}
+	text = permission.current(text)
 	if a.rejectImages(text, images, true) {
 		return
 	}
-	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil)
+	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil, permission)
 }
 
 // enqueueResolved also accepts a turn refused with session_busy. Its
 // images have already been resolved, so the retry must not append them again.
-func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func()) {
+func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func(), permission promptPermission) {
 	body := strings.TrimSpace(text)
 	if body == "" && len(images) == 0 {
 		return
@@ -284,10 +298,11 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
 				if err := writer.SetQueueModePreference(preferred); err != nil {
-					return queueResult{action: "enqueue", text: body, images: images, err: fmt.Errorf("save queue preference: %w", err)}
+					return queueResult{action: "enqueue", text: body, permission: permission, images: images, err: fmt.Errorf("save queue preference: %w", err)}
 				}
 			}
 		}
+		outbound := permission.current(body)
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
 		var queued bool
@@ -297,16 +312,16 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 		if withLocale, ok := mgr.(interface {
 			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, outbound, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
 		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)
+			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, outbound, "console", mode, images)
 		} else {
-			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
+			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, outbound, "console")
 		}
 		if err != nil {
-			return queueResult{action: "enqueue", text: body, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
+			return queueResult{action: "enqueue", text: body, permission: permission, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
 		}
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a
@@ -364,6 +379,7 @@ type queueResult struct {
 	err      error
 	// menuAttempt is zero for a typed prompt.
 	menuAttempt int
+	permission  promptPermission
 }
 
 // Only remote queue operations involve network I/O. Their rows arrive as
@@ -423,7 +439,7 @@ func (a *App) applyQueueResult(u queueResult) {
 	var draft string
 	var independent []acp.ImagePartRef
 	if u.action == "enqueue" || u.action == "settings" {
-		draft, independent = submittedDraft(u.text, u.images)
+		draft, independent = submittedDraft(u.permission.current(u.text), u.images)
 		a.holdPromptImages(u.text, independent, -1)
 	}
 	if u.notice != "" && a.remoteURL != "" {
@@ -535,7 +551,7 @@ func (a *App) inactiveQueueResult(id string, u queueResult) {
 			r.holdReturn(u)
 		}
 	case "enqueue", "settings":
-		draft, independent := submittedDraft(u.text, u.images)
+		draft, independent := submittedDraft(u.permission.current(u.text), u.images)
 		r.holdPromptImages(u.text, independent, -1)
 		if u.err != nil && u.menuAttempt == 0 {
 			u.text = draft

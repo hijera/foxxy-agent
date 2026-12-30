@@ -49,6 +49,7 @@ type turnDone struct {
 	// menuAttempt is zero for a typed prompt. A menu prompt may be retried
 	// once if the turn it tried to join has already ended.
 	menuAttempt int
+	permission  promptPermission
 	// woken marks the turn a finished background task started: a busy
 	// refusal of it is the waker's to retry, not a failure to report.
 	woken bool
@@ -104,11 +105,12 @@ type App struct {
 	status *tui.Container
 	plan   *planWidget
 	// queue shows the follow-ups waiting for the running turn (queue.go).
-	queue                 *queueWidget
-	queuePreference       session.QueueMode
-	pendingQueueText      string
-	pendingQueueAlternate bool
-	alternateSubmit       *string
+	queue                  *queueWidget
+	queuePreference        session.QueueMode
+	pendingQueuePermission promptPermission
+	pendingQueueText       string
+	pendingQueueAlternate  bool
+	alternateSubmit        *string
 	// pendingQueueImages ride with the message the first-use question is
 	// holding; draftImages wait with the editor for the next message to take
 	// them (queue.go).
@@ -460,6 +462,13 @@ func (a *App) switchSession(id string) {
 		return
 	}
 	a.cancelImagePaste()
+	if a.queueChoicePending() {
+		// The message has left the editor but has no server copy yet.
+		// Capture marker-bound files before switching the paste namespace.
+		files := append(a.pendingQueueImages, a.imagePartsFor(a.pendingQueueText)...)
+		draft, _ := submittedDraft(a.pendingQueuePermission.current(a.pendingQueueText), files)
+		a.holdReturn(queueResult{text: draft, images: files})
+	}
 	a.draftImages, a.pendingQueueImages = nil, nil
 	a.configOpts = nil
 	a.settingsVersion = 0
@@ -804,12 +813,12 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			if alternate {
 				mode = oppositeQueueMode(mode)
 			}
-			a.enqueuePromptParts(text, mode, true, images, 0)
+			a.queueAfterSettings(text, mode, true, images, 0, a.pendingQueuePermission)
 			return true
 		case "escape":
 			// The draft comes back ahead of anything typed since, the way
 			// restoreDraft returns a message the queue refused.
-			a.restoreDraft(a.pendingQueueText)
+			a.restoreDraft(a.pendingQueuePermission.current(a.pendingQueueText))
 			a.restoreDraftImages(a.pendingQueueImages)
 			a.pendingQueueText, a.pendingQueueAlternate, a.pendingQueueImages = "", false, nil
 			a.dismissQueueChoice()
@@ -1014,14 +1023,20 @@ func (a *App) submitPrompt(text string) {
 }
 
 func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
-	if menuAttempt == 0 && a.waitForSettings(text, images, func(body string, files []acp.ImagePartRef) {
-		if a.turnActive || a.remoteTurnActive {
+	a.sendAfterSettings(text, images, menuAttempt, a.promptPermission(text))
+}
+
+func (a *App) sendAfterSettings(text string, images []acp.ImagePartRef, menuAttempt int, permission promptPermission) {
+	if a.waitForSettings(text, images, menuAttempt != 0, permission, func(body string, files []acp.ImagePartRef) {
+		if menuAttempt != 0 {
+			a.dispatchMenuPrompt(body, menuAttempt)
+		} else if a.turnActive || a.remoteTurnActive {
 			a.submitQueueChoiceParts(body, false, files)
 		} else if a.shellActive {
 			a.restoreDraft(body)
 			a.restoreDraftImages(files)
 		} else {
-			a.sendPrompt(body, files, 0)
+			a.sendAfterSettings(body, files, 0, permission)
 		}
 	}) {
 		return
@@ -1044,7 +1059,7 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
+	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt, permission: permission})
 }
 
 // A busy response hands the send back to the UI for queueing. Schedule
@@ -1129,6 +1144,10 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	go func() {
 		defer a.workers.Done()
 		updates := &sender{app: a, onResponse: finishSend}
+		if result.permission.order != nil {
+			// Keep result.text as the original key for releasing image pins.
+			params.Prompt[0].Text = result.permission.current(result.text)
+		}
 		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, updates, opts)
 		if res != nil {
 			result.stop = string(res.StopReason)

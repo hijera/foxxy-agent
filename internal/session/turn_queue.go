@@ -529,6 +529,12 @@ func (s *State) CommitQueuedMessages(n int) {
 func (s *State) takeQueuedMessages(reserve bool) []QueuedMessage {
 	s.queueMu.Lock()
 	taken, remaining := takeSteerBatch(s.queue)
+	if len(taken) == 0 {
+		// An after_turn-only queue is unchanged. Its version must still
+		// match a take-back prepared before this poll.
+		s.queueMu.Unlock()
+		return nil
+	}
 	s.queue = remaining
 	if reserve {
 		s.queueReserved += len(taken)
@@ -537,9 +543,7 @@ func (s *State) takeQueuedMessages(reserve bool) []QueuedMessage {
 	s.queueMu.Unlock()
 	// The read is a change like any other: the composer holding those cards
 	// has to stop showing them the moment the agent takes them.
-	if len(taken) > 0 {
-		s.notifyQueue()
-	}
+	s.notifyQueue()
 	return taken
 }
 

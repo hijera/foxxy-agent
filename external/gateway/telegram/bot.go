@@ -460,10 +460,7 @@ func (b *Bot) notifyOverflow(ctx context.Context, job workerJob) {
 		if !ok {
 			return
 		}
-		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		api := botWithContext(sendCtx, job.bot)
-		b.reply(api, msg.Chat.ID, msg.MessageID, "⏳ Still processing your previous message, please wait.")
+		b.replyWithTimeout(ctx, job.bot, msg, "⏳ Still processing your previous message, please wait.")
 	}()
 }
 
@@ -507,6 +504,13 @@ func (b *Bot) sessionWorker(ctx context.Context, ch chan workerJob) {
 			}
 		}
 	}
+}
+
+// A stalled Bot API must not hold up the next message in this chat.
+func (b *Bot) replyWithTimeout(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.Message, text string) {
+	sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	b.reply(botWithContext(sendCtx, bot), msg.Chat.ID, msg.MessageID, text)
 }
 
 // processMessage runs the turn of one message.
@@ -616,7 +620,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	for _, m := range items {
 		if kind := mediaKind(m); kind != "" && !takesMedia(kind) {
 			b.log.Debug("telegram: update refused", "reason", "unsupported media", "media", kind, "user", userID, "chat", chatID)
-			b.reply(bot, chatID, msg.MessageID, unsupportedMediaNote(kind))
+			b.replyWithTimeout(ctx, bot, msg, unsupportedMediaNote(kind))
 			return
 		}
 	}
@@ -628,7 +632,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	for _, f := range files {
 		if f.size > maxInboundFileBytes {
 			b.log.Debug("telegram: update refused", "reason", "file too large", "file", f.name, "size", f.size, "user", userID, "chat", chatID)
-			b.reply(bot, chatID, msg.MessageID, fmt.Sprintf("%s is larger than the 20 MB a bot can download from Telegram, so I can't take it.", f.name))
+			b.replyWithTimeout(ctx, bot, msg, fmt.Sprintf("%s is larger than the 20 MB a bot can download from Telegram, so I can't take it.", f.name))
 			return
 		}
 	}
@@ -655,7 +659,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	sessionID, err := b.store.Get(key)
 	if err != nil {
 		b.log.Warn("telegram: session id", "err", err)
-		b.reply(bot, chatID, msg.MessageID, "❌ Failed to start session: "+err.Error())
+		b.replyWithTimeout(ctx, bot, msg, "❌ Failed to start session: "+err.Error())
 		return
 	}
 
@@ -665,7 +669,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	st, err := b.runner.EnsureHTTPSession(ctx2, sessionID, b.cwd)
 	if err != nil {
 		b.log.Warn("telegram: ensure session", "err", err)
-		b.reply(bot, chatID, msg.MessageID, "❌ Failed to start session: "+err.Error())
+		b.replyWithTimeout(ctx2, bot, msg, "❌ Failed to start session: "+err.Error())
 		return
 	}
 	b.applyInitialModel(ctx2, st)
@@ -678,7 +682,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 		model := session.PromptModelID(st.SessionModelID(cfg), st.TurnOverrides(), text)
 		if entry := cfg.FindModelEntry(model); entry == nil || !entry.Multimodal {
 			b.log.Debug("telegram: update refused", "reason", "model does not read images", "model", model, "session", st.GetID(), "user", userID, "chat", chatID)
-			b.reply(bot, chatID, msg.MessageID, multimodalNote(model))
+			b.replyWithTimeout(ctx2, bot, msg, multimodalNote(model))
 			return
 		}
 		// Hold the slot while the turn retains the encoded attachments.
@@ -700,18 +704,15 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	if err != nil {
 		// A stalled error notice must not block downloads in other chats.
 		releaseMedia()
-		sendCtx, stop := context.WithTimeout(ctx2, 5*time.Second)
-		defer stop()
-		bot = botWithContext(sendCtx, bot)
 		b.log.Warn("telegram: file download failed", "file", failed, "err", err, "session", st.GetID(), "chat", chatID)
 		if ctx2.Err() != nil {
 			return
 		}
 		if errors.Is(err, errAlbumTooLarge) {
-			b.reply(bot, chatID, msg.MessageID, "The attachments exceed 40 MiB in total. Please send smaller albums.")
+			b.replyWithTimeout(ctx2, bot, msg, "The attachments exceed 40 MiB in total. Please send smaller albums.")
 			return
 		}
-		b.reply(bot, chatID, msg.MessageID, "❌ Could not download "+failed+" from Telegram; send it again.")
+		b.replyWithTimeout(ctx2, bot, msg, "❌ Could not download "+failed+" from Telegram; send it again.")
 		return
 	}
 
@@ -779,11 +780,11 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 	}
 	var refusal *session.FileModelError
 	if errors.As(err, &refusal) {
-		b.reply(bot, chatID, msg.MessageID, multimodalNote(refusal.Model))
+		b.replyWithTimeout(ctx2, bot, msg, multimodalNote(refusal.Model))
 		return
 	}
 	if errors.Is(err, session.ErrPictureBudget) {
-		b.reply(bot, chatID, msg.MessageID, "I could not prepare these pictures for the model. Please send fewer or smaller pictures as PNG or JPEG.")
+		b.replyWithTimeout(ctx2, bot, msg, "I could not prepare these pictures for the model. Please send fewer or smaller pictures as PNG or JPEG.")
 		return
 	}
 	if err != nil {
@@ -792,7 +793,7 @@ func (b *Bot) processTurn(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbota
 			"session", st.GetID(),
 			"stop_reason", stopReason,
 		)
-		b.reply(bot, chatID, msg.MessageID, "❌ Agent error: "+err.Error())
+		b.replyWithTimeout(ctx2, bot, msg, "❌ Agent error: "+err.Error())
 	} else {
 		// Only a successful session-wide admin choice seeds future chats.
 		if line, err := session.ParseSettingsCommands(text); err == nil && line.Session.Model != nil && b.cfg.IsAdmin(userID) {

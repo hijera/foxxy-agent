@@ -127,21 +127,27 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 	var retryRevision *uint64
-	switch {
-	case pending.unconfirmed:
-		if err := h.reconcileDefaults(streamCtx, sid, &pending); err != nil {
-			return nil, fmt.Errorf("%w: %w", errPromptNotSent, err)
-		}
-	case pending.refused && !pending.defaultsFor(nil).Empty():
-		// The refused POST may have created the session. Check for
-		// permanent writes by another client even without an event stream.
-		retryRevision, err = h.readSettingsRevision(streamCtx, sid, st)
+	if pending.unconfirmed || (pending.refused && !pending.defaultsFor(nil).Empty()) {
+		// Both a definite refusal and a lost response can leave a session
+		// behind. Check the same revision that supplied the snapshot.
+		probe, err := h.probeSettings(streamCtx, sid)
 		if err != nil && !isNotFound(err) {
-			return nil, fmt.Errorf("%w: %w", errPromptNotSent, err)
+			return nil, fmt.Errorf("%w: check remote settings before retry: %w", errPromptNotSent, err)
 		}
+		if pending.unconfirmed && probe.Settings != nil {
+			pending.reconcileDefaults(*probe.Settings)
+		}
+		pending.unconfirmed = false
+		retryRevision = probe.Revision
 	}
 	h.mu.Lock()
 	pending.discardSuperseded(st)
+	send := pending
+	var held pendingPromptSettings
+	seq := st.writeSeq
+	if retryRevision != nil {
+		send, held = pending.splitArmed(armedSettings(st.overrides))
+	}
 	mode := st.mode
 	defaultModel := st.modelID
 	if defaultModel == "" {
@@ -152,11 +158,11 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if mode == "" {
 		mode = "agent"
 	}
-	selected, reasoning := pending.pendingModel, pending.pendingReasoning
+	selected, reasoning := send.pendingModel, send.pendingReasoning
 	input, attachments := promptInput(params.Prompt)
 	// Settings asked for before the server had this session travel as the
 	// commands that ask for them, at the start of its first prompt.
-	changes := pending.pendingSettings
+	changes := send.pendingSettings
 	if reasoning != "" && selected == "" {
 		// The server validates selector metadata before parsing slash
 		// commands. Send a held permanent /model with the reasoning
@@ -245,6 +251,12 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			return nil, fmt.Errorf("remote foxxycode: %w", ErrSessionBusy)
 		}
 		replyErr := h.remoteError(res, payload)
+		var apiErr *apiError
+		if retryRevision != nil && errors.As(replyErr, &apiErr) && apiErr.code == "settings_changed" {
+			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
+			_, _ = h.probeSettings(refresh, sid)
+			cancel()
+		}
 		if ImagesRefused(replyErr) {
 			restore, uncertain = true, false
 		}
@@ -276,7 +288,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			// The preflight snapshot predates the accepted commands. A
 			// client without events still needs the resulting selections.
 			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
-			_, _ = h.readSettingsRevision(refresh, sid, st)
+			h.finishRetry(refresh, sid, st, held, seq)
 			cancel()
 		}
 		stop := acp.StopReasonEndTurn

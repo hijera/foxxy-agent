@@ -3,9 +3,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -532,5 +536,109 @@ func TestToolsetMenuFollowsSnapshotsEvenWithServerCommands(t *testing.T) {
 	a.applySettingsSnapshot(acp.SessionSettings{Version: 1<<40 + 1})
 	if visible() {
 		t.Error("menu kept removed toolsets")
+	}
+}
+
+func TestDelayedPromptKeepsNewerPermission(t *testing.T) {
+	for _, scenario := range []string{"text", "image", "queue", "queue choice"} {
+		t.Run(scenario, func(t *testing.T) { checkDelayedPromptPermission(t, scenario) })
+	}
+}
+
+func checkDelayedPromptPermission(t *testing.T, scenario string) {
+	t.Helper()
+	home := t.TempDir()
+	const settings = `providers:
+  - name: stub
+    type: openai
+    api_base: http://127.0.0.1:1/v1
+    api_key: test
+models:
+  - model: stub/gpt-5.6-terra
+    max_context_tokens: 100000
+    multimodal: true
+agent:
+  model: stub/gpt-5.6-terra
+`
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadFromCLI(config.CLIPaths{Home: home, CWD: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan string, 1)
+	run := func(_ context.Context, st *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		called <- st.EffectivePermissionMode()
+		return string(acp.StopReasonEndTurn), nil
+	}
+	late := &lateBoundSender{}
+	mgr := session.NewManager(cfg, late, run, slog.New(slog.DiscardHandler), home, &session.FileStore{Root: filepath.Join(home, "sessions")})
+	a := newApp(cfg, mgr, slog.New(slog.DiscardHandler), &bddTerminal{cols: 100, rows: 35}, "dark", true)
+	late.inner = a.Sender()
+	if err := a.Start(context.Background(), "", false); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	defer a.stopSpinner()
+	submit := func(text string) { a.editor.SetText(text); a.dispatchInput([]byte("\r")) }
+	st := mgr.SessionByID(a.sessionID)
+	queued := strings.HasPrefix(scenario, "queue")
+	if queued {
+		a.remoteTurnActive = true
+		a.queuePreference = session.QueueModeSteer
+		if scenario == "queue choice" {
+			a.queuePreference = ""
+		}
+		st.OpenMessageQueue()
+		defer st.CloseMessageQueue()
+	}
+	submit("/reasoning high")
+	a.editor.SetText("/permissions bypass /debug inspect ")
+	if scenario == "image" || queued {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+			t.Fatal(err)
+		}
+		a.attachImage(buf.Bytes(), "image/png", "image.png")
+		if len(a.imagePartsFor(a.editor.PendingText())) != 1 {
+			t.Fatal("missing test attachment")
+		}
+	}
+	a.dispatchInput([]byte("\r"))
+	submit("/permissions ask")
+	a.workers.Wait()
+	if scenario == "queue choice" {
+		if !a.queueChoicePending() || !a.handleGlobalKey([]byte("1")) {
+			t.Fatal("queue preference was not requested")
+		}
+	}
+	if st.GetPermissionMode() != "ask" || config.ReadDefaultPermissionMode(home) != "ask" {
+		t.Fatal("newer permission did not take effect immediately")
+	}
+	for a.settingsTail[a.sessionID] != nil {
+		applyNextQueueReply(t, a)
+	}
+	a.workers.Wait()
+	if st.GetMode() != "debug" {
+		t.Fatalf("unrelated mode lost: %q", st.GetMode())
+	}
+	if queued {
+		rows := st.QueuedMessages()
+		if len(rows) != 1 || !strings.HasPrefix(rows[0].Text, "inspect") || len(rows[0].ImageParts) != 1 {
+			t.Fatalf("lost queued text or image: %+v", rows)
+		}
+		if st.GetPermissionMode() != "ask" || config.ReadDefaultPermissionMode(home) != "ask" {
+			t.Fatal("queued prompt overrode the newer permission")
+		}
+		return
+	}
+	select {
+	case actual := <-called:
+		if actual != "ask" || st.GetPermissionMode() != "ask" || config.ReadDefaultPermissionMode(home) != "ask" {
+			t.Fatalf("turn=%s, session=%s, default=%s, want ask", actual, st.GetPermissionMode(), config.ReadDefaultPermissionMode(home))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no turn")
 	}
 }

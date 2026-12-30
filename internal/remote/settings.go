@@ -106,7 +106,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		// Only restore a held default if no intervening PATCH has changed
 		// the session. The response carries the revision for the override.
 		var err error
-		revision, err = h.readSettingsRevision(ctx, sid, st)
+		revision, err = h.readSettingsRevision(ctx, sid)
 		if err != nil && !isNotFound(err) {
 			return acp.SessionSettings{}, err
 		}
@@ -129,20 +129,23 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 
 // Keep a baseline for comparing the server snapshot after a conflict.
 // A newer choice made on another client must also supersede a held default.
-func (h *Handler) readSettingsRevision(ctx context.Context, sid string, st *sessionState) (*uint64, error) {
-	var probe struct {
-		Revision *uint64              `json:"settingsRevision"`
-		Settings *acp.SessionSettings `json:"settings"`
+type settingsProbe struct {
+	Revision *uint64              `json:"settingsRevision"`
+	Settings *acp.SessionSettings `json:"settings"`
+}
+
+func (h *Handler) probeSettings(ctx context.Context, sid string) (settingsProbe, error) {
+	var probe settingsProbe
+	err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe)
+	if err == nil && probe.Settings != nil {
+		h.mirrorSettings(sid, *probe.Settings)
 	}
-	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe); err != nil {
-		return nil, err
-	}
-	if probe.Revision != nil && probe.Settings != nil {
-		h.mu.Lock()
-		h.mirrorSettingsLocked(st, *probe.Settings)
-		h.mu.Unlock()
-	}
-	return probe.Revision, nil
+	return probe, err
+}
+
+func (h *Handler) readSettingsRevision(ctx context.Context, sid string) (*uint64, error) {
+	probe, err := h.probeSettings(ctx, sid)
+	return probe.Revision, err
 }
 
 // A temporary selection can arrive before the first prompt is accepted
@@ -209,7 +212,7 @@ func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionStat
 			}
 			// A different client may have won. Do not retry this PATCH
 			// or silently replay the superseded default on the next POST.
-			if _, refreshErr := h.readSettingsRevision(ctx, sid, st); refreshErr != nil {
+			if _, refreshErr := h.readSettingsRevision(ctx, sid); refreshErr != nil {
 				return acp.SessionSettings{}, errors.Join(err, refreshErr)
 			}
 		}
@@ -652,37 +655,64 @@ func (p *pendingPromptSettings) keepDefaults() {
 	p.unconfirmed = p.pendingModel != "" || p.pendingReasoning != "" || len(p.pendingSettings) > 0
 }
 
-func (h *Handler) reconcileDefaults(ctx context.Context, sid string, p *pendingPromptSettings) error {
-	var res messagesResponse
-	err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &res)
-	if err != nil && !isNotFound(err) {
-		return fmt.Errorf("check remote settings before retry: %w", err)
-	}
-	p.unconfirmed = false
-	if res.Settings == nil {
-		return nil
-	}
-	snap := *res.Settings
-	h.mirrorSettings(sid, snap)
-	confirmed := armedSettings(snap.Overrides)
-	if confirmed == nil {
-		confirmed = make(map[string]bool)
-	}
-	if p.pendingModel == snap.Model {
-		p.pendingModel = ""
-	}
-	if p.pendingReasoning == snap.Reasoning {
-		p.pendingReasoning = ""
-	}
-	for _, c := range p.pendingSettings {
-		for name, value := range map[string]string{session.SettingModel: snap.Model, session.SettingReasoning: snap.Reasoning, session.SettingToolset: snap.Toolset, session.SettingMode: snap.Mode, session.SettingPermissionMode: snap.PermissionMode} {
-			if v := settingValue(c, name); v != nil && *v == value {
-				confirmed[name] = true
-			}
+// Only the permanent fields of the snapshot can confirm a held default.
+// A temporary selection on the same field should run before the default.
+func (p *pendingPromptSettings) reconcileDefaults(snap acp.SessionSettings) {
+	confirmed := make(map[string]bool)
+	base := p.defaultsFor(nil)
+	for name, value := range map[string]string{session.SettingModel: snap.Model, session.SettingReasoning: snap.Reasoning, session.SettingToolset: snap.Toolset, session.SettingMode: snap.Mode, session.SettingPermissionMode: snap.PermissionMode} {
+		if v := settingValue(base, name); v != nil && (*v == value || slices.Contains(snap.WrittenDefaults, name)) {
+			confirmed[name] = true
 		}
 	}
 	p.remove(confirmed)
-	return nil
+}
+
+// Split out defaults that would disarm another client's upcoming choice.
+// The original pending changes stay intact until the request is accepted.
+func (p pendingPromptSettings) splitArmed(armed map[string]bool) (pendingPromptSettings, pendingPromptSettings) {
+	if len(armed) == 0 {
+		return p, pendingPromptSettings{}
+	}
+	held := p
+	other := make(map[string]bool)
+	for _, name := range settingNames {
+		if !armed[name] {
+			other[name] = true
+		}
+	}
+	held.remove(other)
+	held.keepDefaults()
+	p.remove(armed)
+	return p, held
+}
+
+// A successful turn may have spent the last temporary choice. Only then
+// commit the corresponding default, conditional on that same snapshot.
+// Keep outstanding choices for the next turn if the refresh or PATCH fails.
+func (h *Handler) finishRetry(ctx context.Context, sid string, st *sessionState, held pendingPromptSettings, seq uint64) {
+	probe, err := h.probeSettings(ctx, sid)
+	if !held.unconfirmed {
+		return
+	}
+	defer func() {
+		if !held.defaultsFor(nil).Empty() {
+			h.restorePendingSettings(st, held)
+		}
+	}()
+	if err != nil || probe.Settings == nil || probe.Revision == nil {
+		return
+	}
+	h.mu.Lock()
+	held.discardSuperseded(st)
+	h.mu.Unlock()
+	held.reconcileDefaults(*probe.Settings)
+	ready, _ := held.splitArmed(armedSettings(probe.Settings.Overrides))
+	if ch := ready.defaultsFor(nil); !ch.Empty() {
+		if _, err := h.applySettings(ctx, sid, st, seq, ch, probe.Revision, false); err == nil {
+			held.remove(changedFields(ch))
+		}
+	}
 }
 
 func withoutPending(pending []session.SettingsChange, changed map[string]bool, turnsOnly bool) []session.SettingsChange {

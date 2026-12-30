@@ -1555,3 +1555,77 @@ func TestInvalidToolsetRestoresPictureDraft(t *testing.T) {
 		t.Fatalf("refused draft %q became %q with %d files, chat: %s", before, got, len(parts), transcriptText(a))
 	}
 }
+
+func TestQueueChoiceReturnsToOriginalSession(t *testing.T) {
+	a := newReasoningApp(t)
+	defer a.Close()
+	a.config().Models[0].Multimodal = true
+	a.remoteTurnActive = true
+	a.queuePreference = ""
+	old := a.sessionID
+	a.restoreTakenMessage("lost follow-up ", []acp.ImagePartRef{{Name: "back.png", DataURL: "data:image/png;base64,QQ=="}})
+	a.attachImage([]byte("marked"), "image/png", "marked.png")
+	a.dispatchInput([]byte("\t"))
+	if !strings.HasPrefix(a.pendingQueueText, "lost follow-up") || len(a.pendingQueueImages) != 1 {
+		t.Fatalf("precondition: %q, %d", a.pendingQueueText, len(a.pendingQueueImages))
+	}
+	a.editor.SetText("/new")
+	a.dispatchInput([]byte("\r"))
+	for a.switching {
+		applyNextQueueReply(t, a)
+	}
+	if a.sessionID == old {
+		t.Fatal("no session switch")
+	}
+	a.workers.Wait()
+	if !a.editor.IsEmpty() || len(a.draftImages) != 0 {
+		t.Fatal("draft leaked into the new session")
+	}
+	a.switchSession(old)
+	marked := a.imagePartsFor(a.editor.PendingText())
+	if len(marked) != 1 || marked[0].Name != "marked.png" {
+		t.Fatalf("marker binding lost: %+v", marked)
+	}
+	if !strings.HasPrefix(a.editor.PendingText(), "lost follow-up") || len(a.draftImages) != 1 || a.draftImages[0].Name != "back.png" {
+		t.Fatalf("original session: pending=%q, files=%d, draft=%q, attachments=%d, held=%d", a.pendingQueueText, len(a.pendingQueueImages), a.editor.PendingText(), len(a.draftImages), len(a.heldReturns))
+	}
+}
+
+func TestGoalResumeWaitsForModel(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	a.config().Paths.Home = t.TempDir()
+	b := &orderedModelBackend{attachmentTabBackend: &attachmentTabBackend{&dropBackend{}}, entered: make(chan struct{}), release: make(chan struct{}), sent: make(chan string, 1), model: "previous"}
+	a.mgr = b
+	defer a.Close()
+	defer a.stopSpinner()
+	a.onSubmit("/model trusted")
+	select {
+	case <-b.entered:
+	case <-time.After(5 * time.Second):
+		close(b.release)
+		t.Fatal("model selection did not start")
+	}
+	a.submitMenuPrompt(goalResumePrompt)
+	select {
+	case sent := <-b.sent:
+		t.Errorf("resume dispatched during model change: %s", sent)
+	default:
+	}
+	close(b.release)
+	a.workers.Wait()
+	for a.settingsTail[a.sessionID] != nil {
+		applyNextQueueReply(t, a)
+	}
+	a.workers.Wait()
+	select {
+	case got := <-b.sent:
+		if got != "trusted (0 files)" {
+			t.Fatalf("resume used %s", got)
+		}
+	default:
+		t.Fatal("resume was not sent after model selection")
+	}
+}

@@ -931,3 +931,106 @@ func TestRefusedPhotoRetryChecksRevision(t *testing.T) {
 		t.Fatalf("expected conflict preserving ask, got %v", err)
 	}
 }
+
+func TestInterruptedPhotoRespectsConcurrentSettings(t *testing.T) {
+	for _, variant := range []string{"permanent", "temporary", "two turns"} {
+		t.Run(variant, func(t *testing.T) {
+			var calls atomic.Int32
+			mode := make(chan string, 2)
+			ts, mgr, _, _ := newPromptDeliveryServer(t, func(st *session.State) {
+				calls.Add(1)
+				if variant == "permanent" {
+					mode <- st.EffectivePermissionMode()
+				} else {
+					mode <- st.EffectiveToolset()
+				}
+			})
+			var posts atomic.Int32
+			rt := settingsDelayTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodPost && req.URL.Path == "/v1/responses" {
+					if posts.Add(1) == 1 {
+						res, err := http.DefaultTransport.RoundTrip(req)
+						if err != nil {
+							return nil, err
+						}
+						_, _ = io.Copy(io.Discard, res.Body)
+						_ = res.Body.Close()
+						if res.StatusCode != http.StatusBadRequest {
+							t.Errorf("first request status=%d", res.StatusCode)
+						}
+						return nil, io.ErrUnexpectedEOF
+					}
+					if variant == "permanent" {
+						ask := "ask"
+						_, err := mgr.ApplySessionSettings(req.Context(), req.Header.Get("X-FoxxyCode-Session-ID"), session.SettingsChange{PermissionMode: &ask, SessionOnly: true})
+						if err != nil {
+							return nil, err
+						}
+					}
+				}
+				return http.DefaultTransport.RoundTrip(req)
+			})
+			h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL, HTTPClient: &http.Client{Transport: rt}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: mgr.Cfg().Paths.CWD})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid := res.SessionID
+			edit := "bypass"
+			selection := session.SettingsChange{PermissionMode: &edit}
+			if variant != "permanent" {
+				edit = "lean"
+				selection = session.SettingsChange{Toolset: &edit}
+			}
+			if _, err = h.ApplySessionSettings(t.Context(), sid, selection); err != nil {
+				t.Fatal(err)
+			}
+			_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "/model openai/gpt-4o\ninspect"), noopSender{}, nil)
+			if err == nil || calls.Load() != 0 {
+				t.Fatal("precondition", err, calls.Load())
+			}
+			if variant != "permanent" {
+				narrow := "narrow"
+				turns := 1
+				if variant == "two turns" {
+					turns = 2
+				}
+				_, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &narrow, Turns: turns})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil)
+			st := mgr.SessionByID(sid)
+			if variant == "permanent" {
+				if !remote.ImagesRefused(err) || calls.Load() != 0 || st.GetPermissionMode() != "ask" {
+					t.Fatalf("retry should have been rejected: err=%v runs=%d permission=%s", err, calls.Load(), st.GetPermissionMode())
+				}
+				snap, e := h.SessionSettings(sid)
+				if e != nil || snap.PermissionMode != "ask" {
+					t.Fatalf("client permission=%s err=%v", snap.PermissionMode, e)
+				}
+				return
+			}
+			if err != nil || calls.Load() != 1 || <-mode != "narrow" {
+				t.Fatalf("temporary choice lost: %v", err)
+			}
+			if variant == "two turns" {
+				if st.GetSelectedToolset() == edit {
+					t.Fatal("second temporary turn was disarmed")
+				}
+				_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "again"), noopSender{}, nil)
+				if err != nil || calls.Load() != 2 || <-mode != "narrow" {
+					t.Fatalf("second temporary choice lost: %v", err)
+				}
+			}
+			if st.GetSelectedToolset() != edit || len(st.TurnOverrides()) != 0 {
+				t.Fatalf("held default missing: toolset=%q, overrides=%v", st.GetSelectedToolset(), st.TurnOverrides())
+			}
+		})
+	}
+}

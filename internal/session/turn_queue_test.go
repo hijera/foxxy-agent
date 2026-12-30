@@ -783,3 +783,20 @@ func TestPictureSettingsConflictKeepsOnlyEarlierAndConcurrentChoices(t *testing.
 		t.Fatalf("refusal changed settings: %+v, tools %q, model %q", got, st.GetSelectedToolset(), st.GetSelectedModelID())
 	}
 }
+
+func TestEmptySteerPollPreservesTakeBackVersion(t *testing.T) {
+	st := &State{ID: "sess_queue"}
+	st.OpenMessageQueue()
+	row, err := st.EnqueueMessageWithMode("after", QueueModeAfterTurn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, v := st.QueueSnapshot()
+	if got := st.ReserveQueuedMessages(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	rows, v2 := st.QueueSnapshot()
+	if _, _, ok := st.takeBackQueuedMessage(row.ID, v); !ok {
+		t.Fatalf("unchanged after_turn %v, version %d -> %d, take-back rejected", rows, v, v2)
+	}
+}

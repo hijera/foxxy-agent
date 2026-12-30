@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
@@ -153,7 +154,58 @@ func (a *App) dispatchSettings(text string, fields []string) bool {
 type permissionOrder struct {
 	next    uint64 // assigned by the UI before dispatch
 	mu      sync.Mutex
-	applied uint64 // protected by mu
+	applied atomic.Uint64 // UI can check completion without waiting on I/O
+}
+
+func (a *App) nextPermission() (*permissionOrder, uint64) {
+	if a.permissionOrder == nil {
+		a.permissionOrder = make(map[string]*permissionOrder)
+	}
+	order := a.permissionOrder[a.sessionID]
+	if order == nil {
+		order = &permissionOrder{}
+		a.permissionOrder[a.sessionID] = order
+	}
+	order.next++
+	return order, order.next
+}
+
+// An inline permission command belongs to the original submission, even
+// when it waits for a selector, a queue choice or a busy-session retry.
+type promptPermission struct {
+	order *permissionOrder
+	seq   uint64
+}
+
+func (a *App) promptPermission(text string) promptPermission {
+	line, err := session.ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return promptPermission{}
+	}
+	hasPermission := func(c session.SettingsChange) bool { return c.PermissionMode != nil }
+	if !hasPermission(line.Session) && !slices.ContainsFunc(line.Turns, hasPermission) {
+		return promptPermission{}
+	}
+	order, seq := a.nextPermission()
+	return promptPermission{order, seq}
+}
+
+func (p promptPermission) current(text string) string {
+	if p.order == nil || p.order.applied.Load() <= p.seq {
+		return text
+	}
+	line, err := session.ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return text
+	}
+	changes := append([]session.SettingsChange{line.Session}, line.Turns...)
+	for i := range changes {
+		changes[i].PermissionMode = nil
+	}
+	if prefix := session.FormatSettingsCommands(changes); prefix != "" {
+		return prefix + "\n" + line.Rest
+	}
+	return line.Rest
 }
 
 // applySettings sends settings changes to the manager in order. The notice
@@ -168,19 +220,13 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 	var order *permissionOrder
 	var seq uint64
 	if slices.ContainsFunc(changes, func(ch session.SettingsChange) bool { return ch.PermissionMode != nil }) {
-		order = a.permissionOrder[sessionID]
-		if order == nil {
-			order = &permissionOrder{}
-			a.permissionOrder[sessionID] = order
-		}
-		order.next++
-		seq = order.next
+		order, seq = a.nextPermission()
 	}
 	apply := func(ch session.SettingsChange) bool {
 		if ch.PermissionMode != nil {
 			order.mu.Lock()
 			defer order.mu.Unlock()
-			if seq < order.applied {
+			if seq < order.applied.Load() {
 				ch.PermissionMode = nil
 				if ch.Empty() {
 					return true
@@ -194,7 +240,7 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 			return false
 		}
 		if ch.PermissionMode != nil {
-			order.applied = seq
+			order.applied.Store(seq)
 		}
 		_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
 		return true
@@ -274,7 +320,7 @@ type settingsWrite struct {
 
 // Leave the UI responsive while a previous command selects the model.
 // Freeze the attachments now, before the next edit or session switch.
-func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resume func(string, []acp.ImagePartRef)) bool {
+func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, menu bool, permission promptPermission, resume func(string, []acp.ImagePartRef)) bool {
 	id := a.sessionID
 	writes := []*settingsWrite{a.settingsTail[id], a.permissionTail[id]}
 	if a.resumingSubmit || (writes[0] == nil && writes[1] == nil) {
@@ -291,10 +337,18 @@ func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resum
 	gate := &settingsWrite{done: make(chan struct{}), deferred: true}
 	a.settingsTail[id] = gate
 	pending, success := 0, true
-	ready := func(ok bool) {
+	var ready func(bool)
+	ready = func(ok bool) {
 		success = success && ok
 		pending--
 		if pending != 0 {
+			return
+		}
+		// A later standalone permission can run ahead of this submission.
+		// Let it finish before deciding whether the inline pick still applies.
+		if tail := a.permissionTail[id]; permission.order != nil && tail != nil {
+			pending++
+			tail.waiting = append(tail.waiting, ready)
 			return
 		}
 		defer func() {
@@ -306,7 +360,11 @@ func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resum
 				next(success)
 			}
 		}()
+		draft = permission.current(draft)
 		if id != a.sessionID {
+			if menu {
+				return
+			}
 			r := a.otherReturns[id]
 			r.holdPromptImages(text, independent, -1)
 			r.holdReturn(queueResult{text: draft, images: files})
@@ -315,7 +373,9 @@ func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, resum
 		}
 		a.holdPromptImages(text, independent, -1)
 		if !success {
-			a.restoreRefusedDraft(draft, files, independent)
+			if !menu {
+				a.restoreRefusedDraft(draft, files, independent)
+			}
 			return
 		}
 		a.resumingSubmit = true

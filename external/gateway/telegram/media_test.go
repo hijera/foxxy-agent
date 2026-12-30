@@ -1270,3 +1270,23 @@ func TestOtherBotCommandEntityInsideCaption(t *testing.T) {
 		t.Errorf("other bot command reached model: %q, files=%d", r.prompts, len(r.images[0]))
 	}
 }
+
+func TestMediaRefusalDeadline(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	api := *f.api
+	called := false
+	api.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		called = true
+		_, bounded := r.Context().Deadline()
+		if !bounded || r.Context().Done() == nil {
+			t.Errorf("refusal reply to %s needs a deadline and cancellation", r.Method)
+		}
+		return nil, context.Canceled
+	})}
+	msg := f.userMessage(9, 9, "")
+	msg.Video = &tgbotapi.Video{}
+	b.processTurn(t.Context(), &api, msg, nil, privateKey(9))
+	if !called {
+		t.Fatal("no reply")
+	}
+}
