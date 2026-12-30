@@ -458,6 +458,8 @@ func (b *Bot) collectAlbum(key string, msg *tgbotapi.Message) (*pendingAlbum, bo
 func (b *Bot) skipAlbum(key, id string) bool {
 	now := time.Now()
 	if now.Before(b.rejectedAlbums[id]) {
+		// Mirror the sliding collection window of an accepted album.
+		b.rejectedAlbums[id] = now.Add(b.albumWaitOrDefault())
 		return true
 	}
 	delete(b.rejectedAlbums, id)

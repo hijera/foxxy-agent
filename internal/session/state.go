@@ -319,6 +319,9 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// Permanent choices explicitly set on this live session, even when
+	// the operator chose the initial value. Guarded by mu.
+	writtenDefaults []string
 	// settingsWriteMu orders conditional prompt metadata with PATCH and queue writes.
 	settingsWriteMu sync.Mutex
 	// snapshotMu orders settings reads and version assignment across publishers and readers.
@@ -1029,10 +1032,25 @@ func (s *State) touchPersist() {
 	}
 }
 
+// noteDefaultLocked distinguishes an explicit choice from a fresh session's
+// inherited defaults. Turn overrides never mark a permanent choice.
+func (s *State) noteDefaultLocked(name string) {
+	if !slices.Contains(s.writtenDefaults, name) {
+		s.writtenDefaults = append(s.writtenDefaults, name)
+	}
+}
+
+func (s *State) defaultWrites() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.writtenDefaults)
+}
+
 // SetMode updates the session mode (accepts string for interface compatibility).
 func (s *State) SetMode(mode string) {
 	s.mu.Lock()
 	s.Mode = Mode(mode)
+	s.noteDefaultLocked(SettingMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1049,6 +1067,7 @@ func (s *State) GetMode() string {
 func (s *State) SetPermissionMode(mode string) {
 	s.mu.Lock()
 	s.PermissionMode = mode
+	s.noteDefaultLocked(SettingPermissionMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1066,6 +1085,7 @@ func (s *State) RestorePermissionModeWithoutPersist(mode string) {
 	}
 	s.mu.Lock()
 	s.PermissionMode = mode
+	s.noteDefaultLocked(SettingPermissionMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 }
@@ -1088,6 +1108,7 @@ func (s *State) GetSelectedModelID() string {
 func (s *State) SetSelectedModelID(id string) {
 	s.mu.Lock()
 	s.SelectedModelID = id
+	s.noteDefaultLocked(SettingModel)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1126,6 +1147,7 @@ func (s *State) GetSelectedReasoning() string {
 func (s *State) SetSelectedReasoning(level string) {
 	s.mu.Lock()
 	s.SelectedReasoning = level
+	s.noteDefaultLocked(SettingReasoning)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1143,6 +1165,7 @@ func (s *State) GetSelectedToolset() string {
 func (s *State) SetSelectedToolset(name string) {
 	s.mu.Lock()
 	s.SelectedToolset = name
+	s.noteDefaultLocked(SettingToolset)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()

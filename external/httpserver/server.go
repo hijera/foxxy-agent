@@ -1264,6 +1264,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := coerceMetadataJSON(body.Metadata); err != nil {
+		if len(body.InlineFiles) > 0 && httpModelIsFoxxyCodeProfile(model) {
+			s.queueError(w, http.StatusBadRequest, "invalid_picture_settings", err)
+			return
+		}
 		http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 		return
 	}
@@ -1377,6 +1381,14 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		profileRevision = st.SettingsRevision()
 		profileChange, err = profileSettingsChange(s.mgr, st, model, body.Metadata)
 		if err != nil {
+			if errors.Is(err, session.ErrSettingsChanged) {
+				s.queueError(w, http.StatusConflict, "settings_changed", err)
+				return
+			}
+			if len(body.InlineFiles) > 0 {
+				s.queueError(w, http.StatusBadRequest, "invalid_picture_settings", err)
+				return
+			}
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
 				return

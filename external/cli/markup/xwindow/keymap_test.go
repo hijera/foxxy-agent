@@ -130,3 +130,17 @@ func TestNumericPadUsesXKBLevel(t *testing.T) {
 		t.Errorf("NumLock keypad 7: ok=%v key=%+v", ok, key)
 	}
 }
+
+func TestExplicitLayoutLevelsPreserveCase(t *testing.T) {
+	k := &keymap{min: 10, per: 2, syms: []xproto.Keysym{0x01000131, 'I'}}
+	got, ok := k.key(10, xproto.ModMaskShift|xproto.ModMaskLock)
+	if !ok || got.Rune != 'ı' {
+		t.Errorf("core Shift+Caps = %q, want ı", got.Rune)
+	}
+	k.groups = make([][4]keyGroup, 1)
+	k.groups[0][0] = keyGroup{keyType: keyType{mask: xproto.ModMask5, levels: map[byte]byte{xproto.ModMask5: 2}}, syms: []xproto.Keysym{'q', 'Q', 'Æ'}}
+	got, ok = k.key(10, xproto.ModMask5)
+	if !ok || got.Rune != 'Æ' {
+		t.Errorf("XKB AltGr = %q, want Æ", got.Rune)
+	}
+}

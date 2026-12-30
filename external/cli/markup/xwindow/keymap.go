@@ -177,25 +177,28 @@ func (k *keymap) key(code xproto.Keycode, state uint16) (markup.Key, bool) {
 	if (k.groups == nil && group > 1) || (at(group, 0) == 0 && at(group, 1) == 0) {
 		group = 0
 	}
-	lower, upper := at(group, 0), at(group, 1)
-	if k.groups != nil {
-		g := k.groups[row][group]
-		if level, mapped := g.levels[byte(state)&g.mask]; mapped {
-			lower = at(group, int(level))
-			upper = lower
-		}
-	} else if state&xproto.ModMask5 != 0 && at(group, 4) != 0 {
-		// Only the core fallback assumes the conventional AltGr mask.
-		lower, upper = at(group, 4), at(group, 5)
-	}
-	if upper == 0 {
-		upper = lower
-	}
-	shift := state&xproto.ModMaskShift != 0
 	ctrl := state&xproto.ModMaskControl != 0
-	sym := lower
-	if shift {
-		sym = upper
+	var sym xproto.Keysym
+	var singleCase, shift bool
+	if k.groups != nil {
+		// XKB's key type already maps Shift, Lock and level selectors.
+		// An unmatched combination selects level zero.
+		g := k.groups[row][group]
+		sym = at(group, int(g.levels[byte(state)&g.mask]))
+	} else {
+		lower, upper := at(group, 0), at(group, 1)
+		if state&xproto.ModMask5 != 0 && at(group, 4) != 0 {
+			lower, upper = at(group, 4), at(group, 5)
+		}
+		shift = state&xproto.ModMaskShift != 0
+		if state&xproto.ModMaskLock != 0 && unicode.IsLetter(keysymRune(lower)) {
+			shift = !shift
+		}
+		singleCase = upper == 0
+		sym = lower
+		if shift && !singleCase {
+			sym = upper
+		}
 	}
 	switch sym {
 	case keysymReturn, keysymKPEnter:
@@ -214,10 +217,9 @@ func (k *keymap) key(code xproto.Keycode, state uint16) (markup.Key, bool) {
 		groups = len(k.groups[row])
 	}
 	plain := shortcutRune(at, groups)
-	if unicode.IsLetter(r) {
-		// A letter's case is shift, inverted by caps lock; a keymap that
-		// lists only one case for a key still types both.
-		if shift != (state&xproto.ModMaskLock != 0) {
+	// Only synthesize a missing case in a single-symbol core mapping.
+	if singleCase && unicode.IsLetter(r) {
+		if shift {
 			r = unicode.ToUpper(r)
 		} else {
 			r = unicode.ToLower(r)

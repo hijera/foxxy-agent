@@ -98,7 +98,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	seq := st.writeSeq
 	var base session.SettingsChange
 	if ch.Turns > 0 {
-		base = st.heldDefaultsFor(ch)
+		base = st.heldDefaultsFor(&ch)
 	}
 	h.mu.Unlock()
 	var revision *uint64
@@ -116,7 +116,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 			return h.applySettings(ctx, sid, st, seq, ch, nil, true)
 		}
 		h.mu.Lock()
-		base = st.heldDefaultsFor(ch)
+		base = st.heldDefaultsFor(&ch)
 		h.mu.Unlock()
 		if !base.Empty() {
 			if _, err := h.applySettings(ctx, sid, st, seq, base, revision, false); err != nil {
@@ -147,7 +147,7 @@ func (h *Handler) readSettingsRevision(ctx context.Context, sid string, st *sess
 
 // A temporary selection can arrive before the first prompt is accepted
 // or after a refusal. In either case its base must precede it on the server.
-func (st *sessionState) heldDefaultsFor(ch session.SettingsChange) session.SettingsChange {
+func (st *sessionState) heldDefaultsFor(ch *session.SettingsChange) session.SettingsChange {
 	held := st.pendingPromptSettings
 	if st.turn != nil {
 		sent := st.turn.defaults
@@ -160,7 +160,7 @@ func (st *sessionState) heldDefaultsFor(ch session.SettingsChange) session.Setti
 			held.pendingReasoning = sent.pendingReasoning
 		}
 	}
-	return held.pendingDefaultsFor(ch)
+	return held.defaultsFor(ch)
 }
 
 func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionState, seq uint64, ch session.SettingsChange, revision *uint64, deferWrite bool) (acp.SessionSettings, error) {
@@ -426,6 +426,7 @@ type pendingPromptSettings struct {
 	// request was in flight must be skipped on restoration.
 	versions, turnVersions [len(settingNames)]uint64
 	unconfirmed            bool
+	refused                bool
 }
 
 func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
@@ -448,6 +449,7 @@ func (h *Handler) restorePendingSettings(st *sessionState, pending pendingPrompt
 	defer h.mu.Unlock()
 	pending.discardSuperseded(st)
 	st.unconfirmed = st.unconfirmed || pending.unconfirmed
+	st.refused = st.refused || pending.refused
 	if st.pendingModel == "" {
 		st.pendingModel = pending.pendingModel
 	}
@@ -470,9 +472,24 @@ func (h *Handler) mirrorSettingsLocked(st *sessionState, snap acp.SessionSetting
 		return
 	}
 	st.awaitingSettings = false
-	// The first snapshot may just describe the defaults of a newly created
-	// session. Only a change between ordered snapshots supersedes a choice
-	// held for the first prompt (including one still awaiting a response).
+	// A refused first POST can create the session before we have seen
+	// any events. A subsequent explicit choice wins even if it equals
+	// the initial value (in particular, a switch back to asking permission).
+	// Keep unrelated defaults and standalone temporary choices.
+	if len(snap.WrittenDefaults) > 0 {
+		held := st.heldDefaultsFor(nil)
+		changed := make(map[string]bool)
+		for i, name := range settingNames {
+			if slices.Contains(snap.WrittenDefaults, name) && settingValue(held, name) != nil {
+				st.versions[i]++
+				changed[name] = true
+			}
+		}
+		if len(changed) > 0 {
+			st.remove(changed)
+		}
+	}
+	// Older servers only expose changes between ordered snapshots.
 	if st.hasSettings && snap.Version > st.settingsVersion {
 		var changed session.SettingsChange
 		if snap.Model != "" && snap.Model != st.modelID {
@@ -591,13 +608,16 @@ func (p *pendingPromptSettings) remove(changed map[string]bool) {
 	p.pendingSettings = withoutPending(p.pendingSettings, changed, false)
 }
 
-func (p *pendingPromptSettings) pendingDefaultsFor(ch session.SettingsChange) session.SettingsChange {
-	base := session.SettingsChange{Source: ch.Source}
-	if ch.Model != nil && p.pendingModel != "" {
+func (p *pendingPromptSettings) defaultsFor(ch *session.SettingsChange) session.SettingsChange {
+	var base session.SettingsChange
+	if ch != nil {
+		base.Source = ch.Source
+	}
+	if (ch == nil || ch.Model != nil) && p.pendingModel != "" {
 		v := p.pendingModel
 		base.Model = &v
 	}
-	if ch.Reasoning != nil && p.pendingReasoning != "" {
+	if (ch == nil || ch.Reasoning != nil) && p.pendingReasoning != "" {
 		v := p.pendingReasoning
 		base.Reasoning = &v
 	}
@@ -605,19 +625,19 @@ func (p *pendingPromptSettings) pendingDefaultsFor(ch session.SettingsChange) se
 		if held.Turns > 0 {
 			continue
 		}
-		if ch.Model != nil && held.Model != nil {
+		if (ch == nil || ch.Model != nil) && held.Model != nil {
 			base.Model = held.Model
 		}
-		if ch.Reasoning != nil && held.Reasoning != nil {
+		if (ch == nil || ch.Reasoning != nil) && held.Reasoning != nil {
 			base.Reasoning = held.Reasoning
 		}
-		if ch.Toolset != nil && held.Toolset != nil {
+		if (ch == nil || ch.Toolset != nil) && held.Toolset != nil {
 			base.Toolset = held.Toolset
 		}
-		if ch.Mode != nil && held.Mode != nil {
+		if (ch == nil || ch.Mode != nil) && held.Mode != nil {
 			base.Mode = held.Mode
 		}
-		if ch.PermissionMode != nil && held.PermissionMode != nil {
+		if (ch == nil || ch.PermissionMode != nil) && held.PermissionMode != nil {
 			base.PermissionMode = held.PermissionMode
 			base.SessionOnly = held.SessionOnly
 		}

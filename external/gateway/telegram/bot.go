@@ -338,11 +338,15 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 		return
 	}
 
-	if msg.MediaGroupID == "" && isGroup && !b.shouldRespond(msg, messageText(msg)) {
-		b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "user", userID, "chat", chatID)
-		return
+	if msg.MediaGroupID == "" {
+		// An unrelated command must not close an album in progress, even
+		// in a private chat. Album items are checked together at delivery.
+		if (isGroup && !b.shouldRespond(msg, messageText(msg))) || (!isGroup && forAnotherBot(msg, b.botName)) {
+			b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "user", userID, "chat", chatID)
+			return
+		}
+		b.flushAlbumsBefore(msg)
 	}
-	b.flushAlbumsBefore(msg)
 	key := sessionstore.SessionKey(adapterName, chatID, userID, isolation, isGroup)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -836,9 +840,23 @@ func replyContext(msg *tgbotapi.Message) (author, text string) {
 var telegramCommand = regexp.MustCompile(`^/([A-Za-z0-9_]+)(?:@([A-Za-z0-9_]+))?$`)
 
 func forAnotherBot(msg *tgbotapi.Message, botName string) bool {
-	if msg.IsCommand() {
-		if _, target, ok := strings.Cut(msg.CommandWithAt(), "@"); ok {
-			return !strings.EqualFold(target, botName)
+	msg = withCaptionAsText(msg)
+	// Telegram marks commands anywhere in a caption. Entity positions
+	// are UTF-16 code units, including any leading spaces and emoji.
+	var units []uint16
+	for _, e := range msg.Entities {
+		if e.Type != "bot_command" || e.Offset < 0 || e.Length <= 0 {
+			continue
+		}
+		if units == nil {
+			units = utf16.Encode([]rune(msg.Text))
+		}
+		if e.Offset > len(units)-e.Length {
+			continue
+		}
+		token := string(utf16.Decode(units[e.Offset : e.Offset+e.Length]))
+		if match := telegramCommand.FindStringSubmatch(token); match != nil && match[2] != "" && !strings.EqualFold(match[2], botName) {
+			return true
 		}
 	}
 	// A command after a mention is not a bot_command entity.

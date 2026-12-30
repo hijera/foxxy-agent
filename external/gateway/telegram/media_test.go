@@ -18,7 +18,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+	"unicode/utf16"
 
 	tgfake "github.com/EvilFreelancer/tgfake/pkg/server"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -1201,4 +1203,70 @@ func TestCompletedAlbumsStillCountAgainstAlbumLimit(t *testing.T) {
 	cancel()
 	b.flushAlbumsBefore(&tgbotapi.Message{From: from, Chat: chat})
 	b.drain()
+}
+
+func TestRejectedAlbumExtendsCollectionWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		jobs := make([]workerJob, workerQueueCap)
+		for i := range jobs {
+			jobs[i].album = &pendingAlbum{}
+		}
+		b := &Bot{albumWait: time.Second, waiting: map[string][]workerJob{"k": jobs}, noticeSlots: make(chan struct{}, 1)}
+		b.noticeSlots <- struct{}{}
+		if !b.skipAlbum("k", "id") {
+			t.Fatal("expected overload suppression")
+		}
+		delete(b.waiting, "k")
+		<-b.noticeSlots
+		time.Sleep(650 * time.Millisecond)
+		if !b.skipAlbum("k", "id") {
+			t.Fatal("second was not suppressed")
+		}
+		time.Sleep(650 * time.Millisecond)
+		if !b.skipAlbum("k", "id") {
+			t.Error("third item accepted only 650ms after previous item, inside 1s collection window")
+		}
+	})
+}
+
+func TestOtherBotCommandDoesNotSplitPrivateAlbum(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
+	in.ChatID, in.UserID = 9, 9
+	in.Caption = "first"
+	msg := mustMedia(t, f, in)
+	b.dispatch(t.Context(), f.api, msg)
+	b.dispatch(t.Context(), f.api, f.userMessage(9, 9, "/clear@different_bot"))
+	in.Caption = "second"
+	b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
+	b.drain()
+	if r.turns() != 1 || len(r.images[0]) != 2 {
+		t.Errorf("album split: %q, turns=%d", r.prompts, r.turns())
+	}
+}
+
+func TestOtherBotCommandEntityInsideCaption(t *testing.T) {
+	b, r, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
+	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+	in.Caption = "@tgfake_bot look"
+	msg := mustMedia(t, f, in)
+	b.dispatch(t.Context(), f.api, msg)
+	const prefix = "📎 /help@tgfake_bot notes "
+	const command = "/clear@different_bot"
+	in.Caption = prefix + command + " end"
+	second := mustMedia(t, f, in)
+	second.CaptionEntities = []tgbotapi.MessageEntity{
+		{Type: "bot_command", Offset: 3, Length: len("/help@tgfake_bot")},
+		{Type: "bot_command", Offset: len(utf16.Encode([]rune(prefix))), Length: len(command)},
+	}
+	b.dispatch(t.Context(), f.api, second)
+	b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
+	b.drain()
+	if r.turns() != 0 {
+		t.Errorf("other bot command reached model: %q, files=%d", r.prompts, len(r.images[0]))
+	}
 }

@@ -464,6 +464,12 @@ To avoid overwriting a concurrent change, read `settingsRevision` from
 `409 settings_changed` without applying the patch. A successful conditional
 PATCH returns the new `settingsRevision` for the next write. This revision
 tracks changes, whereas `settings.version` orders snapshots.
+The optional `settings.writtenDefaults` lists the session settings explicitly
+written since the session opened, including a choice equal to its initial
+value. Temporary overrides do not add entries. On retry, a client can pass
+the revision as `metadata.ifSettingsRevision` in `POST /v1/responses` for
+a session profile. If the revision has changed before the server checks the
+request, it returns `409 settings_changed` before applying any commands.
 
 First check that `GET /foxxycode/info` reports `requireInlineFiles: true`.
 Older servers may ignore the requirement and run the request without files.
@@ -487,7 +493,7 @@ original files in `after_turn`. You can take them back with `DELETE`.
 
 For a session prompt with inline files, the server checks the settings in
 `metadata` and the commands in the prompt before applying either. An invalid
-settings command returns `400 invalid_picture_settings` or the same code in
+setting in metadata or a command returns `400 invalid_picture_settings` or the same code in
 an SSE error frame. If the requested plan cannot start, the error is
 `400 picture_plan_refused` or the same code over SSE. Settings from the prompt
 take effect only when the server accepts the files. A refusal leaves earlier

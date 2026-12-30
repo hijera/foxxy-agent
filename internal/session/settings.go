@@ -120,6 +120,7 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) ac
 
 	cfg := m.activeCfg()
 	out := acp.SessionSettings{
+		WrittenDefaults:          st.defaultWrites(),
 		SessionID:                sessionID,
 		Model:                    st.SessionModelID(cfg),
 		Mode:                     st.GetMode(),

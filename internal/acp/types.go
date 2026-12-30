@@ -408,7 +408,10 @@ type TurnOverride struct {
 // configuration would give back after a restart, and what is changed for the
 // running and the next turns.
 type SessionSettings struct {
-	SessionID string `json:"sessionId"`
+	// WrittenDefaults names permanent choices made since this session
+	// was opened. A remote client can miss the event for the first write.
+	WrittenDefaults []string `json:"writtenDefaults,omitempty"`
+	SessionID       string   `json:"sessionId"`
 	// Version orders snapshots of one session that reach a client down more
 	// than one connection; a client keeps the highest it has seen.
 	Version   uint64 `json:"version"`

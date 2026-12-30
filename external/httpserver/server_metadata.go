@@ -79,6 +79,21 @@ func profileSettingsChange(mgr *session.Manager, st *session.State, mode string,
 			return ch, err
 		}
 	}
+	// A retry can carry held defaults in slash commands as well as in
+	// metadata. Reject the entire request if its preflight is out of date.
+	if v, ok := m["ifSettingsRevision"]; ok {
+		var n json.Number
+		if err := json.Unmarshal(v, &n); err != nil {
+			return ch, fmt.Errorf("invalid metadata.ifSettingsRevision")
+		}
+		revision, err := strconv.ParseUint(n.String(), 10, 64)
+		if err != nil {
+			return ch, fmt.Errorf("invalid metadata.ifSettingsRevision")
+		}
+		if revision != st.SettingsRevision() {
+			return ch, session.ErrSettingsChanged
+		}
+	}
 	if v, ok := m["settingsVersion"]; ok && len(v) > 0 && string(v) != "null" {
 		var version uint64
 		if err := json.Unmarshal(v, &version); err != nil {

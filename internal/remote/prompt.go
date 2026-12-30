@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -118,18 +120,28 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			pending.keepDefaults()
 		}
 		if restore || uncertain {
+			if restore && !pending.defaultsFor(nil).Empty() {
+				pending.refused = true
+			}
 			h.restorePendingSettings(st, pending)
 		}
 	}()
-	if pending.unconfirmed {
+	var retryRevision *uint64
+	switch {
+	case pending.unconfirmed:
 		if err := h.reconcileDefaults(streamCtx, sid, &pending); err != nil {
 			return nil, fmt.Errorf("%w: %w", errPromptNotSent, err)
 		}
-		h.mu.Lock()
-		pending.discardSuperseded(st)
-		h.mu.Unlock()
+	case pending.refused && !pending.defaultsFor(nil).Empty():
+		// The refused POST may have created the session. Check for
+		// permanent writes by another client even without an event stream.
+		retryRevision, err = h.readSettingsRevision(streamCtx, sid, st)
+		if err != nil && !isNotFound(err) {
+			return nil, fmt.Errorf("%w: %w", errPromptNotSent, err)
+		}
 	}
 	h.mu.Lock()
+	pending.discardSuperseded(st)
 	mode := st.mode
 	defaultModel := st.modelID
 	if defaultModel == "" {
@@ -144,12 +156,31 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	input, attachments := promptInput(params.Prompt)
 	// Settings asked for before the server had this session travel as the
 	// commands that ask for them, at the start of its first prompt.
-	if commands := session.FormatSettingsCommands(pending.pendingSettings); commands != "" {
+	changes := pending.pendingSettings
+	if reasoning != "" && selected == "" {
+		// The server validates selector metadata before parsing slash
+		// commands. Send a held permanent /model with the reasoning
+		// selector, leaving temporary commands in their original order.
+		changes = slices.Clone(changes)
+		for i, ch := range changes {
+			if ch.Turns == 0 && ch.Model != nil {
+				selected = *ch.Model
+				changes[i].Model = nil
+			}
+		}
+	}
+	if commands := session.FormatSettingsCommands(changes); commands != "" {
 		input = commands + "\n" + input
 	}
 	body := responsesRequest{Model: mode, Input: input, Stream: true, Attachments: attachments}
 	if selected != "" {
 		body.Metadata = map[string]string{"model": selected}
+	}
+	if retryRevision != nil {
+		if body.Metadata == nil {
+			body.Metadata = map[string]string{}
+		}
+		body.Metadata["ifSettingsRevision"] = strconv.FormatUint(*retryRevision, 10)
 	}
 	if opts != nil && opts.Lang != "" {
 		if body.Metadata == nil {
@@ -241,6 +272,13 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, turn.turnErr
 	case turn.done || cancelled:
 		uncertain = !turn.done
+		if retryRevision != nil && turn.done && !cancelled {
+			// The preflight snapshot predates the accepted commands. A
+			// client without events still needs the resulting selections.
+			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
+			_, _ = h.readSettingsRevision(refresh, sid, st)
+			cancel()
+		}
 		stop := acp.StopReasonEndTurn
 		if cancelled {
 			stop = acp.StopReasonCancelled

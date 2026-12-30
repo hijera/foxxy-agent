@@ -53,7 +53,11 @@ func newPromptDeliverySession(t *testing.T, run func(*session.State)) (*session.
 
 func newPromptDeliveryServer(t *testing.T, run func(*session.State)) (*httptest.Server, *session.Manager, *remote.Handler, string) {
 	t.Helper()
-	mgr := newPromptDeliveryManager(t, run)
+	return startPromptDeliveryServer(t, newPromptDeliveryManager(t, run))
+}
+
+func startPromptDeliveryServer(t *testing.T, mgr *session.Manager) (*httptest.Server, *session.Manager, *remote.Handler, string) {
+	t.Helper()
 	root := mgr.Cfg().Paths.CWD
 	server := New(mgr.Cfg(), mgr, slog.Default(), root)
 	t.Cleanup(server.Drain)
@@ -764,5 +768,166 @@ func TestFirstPromptSettingsDuringConcurrentOverride(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func firstPhoto(sid, text string) acp.SessionPromptParams {
+	return acp.SessionPromptParams{
+		SessionID:  sid,
+		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
+		ImageParts: []acp.ImagePartRef{{Name: "diagram.png", DataURL: queueFeatureImage}},
+	}
+}
+
+func TestRefusedPhotoRespectsFirstExternalWrite(t *testing.T) {
+	for _, field := range []string{"mode", "permission", "retry"} {
+		t.Run(field, func(t *testing.T) {
+			_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {
+				if field != "retry" {
+					t.Error("unexpected generation")
+				}
+			})
+			ask, edit, debug, plan := "ask", "accept_edits", "debug", "plan"
+			set := func(ch session.SettingsChange) {
+				t.Helper()
+				if _, err := h.ApplySessionSettings(t.Context(), sid, ch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(session.SettingsChange{Mode: &ask, PermissionMode: &edit, SessionOnly: true})
+			_, err := h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "/model openai/gpt-4o\ninspect"), noopSender{}, nil)
+			if !remote.ImagesRefused(err) {
+				t.Fatalf("expected refusal, got %v", err)
+			}
+			// No event stream. The next snapshot is the first this client sees.
+			change := session.SettingsChange{PermissionMode: &ask, SessionOnly: true}
+			if field == "mode" {
+				change = session.SettingsChange{Mode: &debug}
+			}
+			if _, err = mgr.ApplySessionSettings(t.Context(), sid, change); err != nil {
+				t.Fatal(err)
+			}
+			st := mgr.SessionByID(sid)
+			switch field {
+			case "mode":
+				set(session.SettingsChange{Mode: &plan, Turns: 1})
+			case "permission":
+				set(session.SettingsChange{PermissionMode: &ask, Turns: 1, SessionOnly: true})
+			default:
+				if _, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snap, err := h.SessionSettings(sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if field == "mode" {
+				if st.GetMode() != debug || snap.Mode != debug || snap.PermissionMode != edit {
+					t.Fatalf("server mode=%s, client=%+v", st.GetMode(), snap)
+				}
+			} else if st.GetPermissionMode() != ask || snap.PermissionMode != ask || snap.Mode != ask {
+				t.Fatalf("server permission=%s, client=%+v", st.GetPermissionMode(), snap)
+			}
+			if field != "retry" && len(st.TurnOverrides()) != 1 {
+				t.Errorf("missing temporary choice: %+v", st.TurnOverrides())
+			}
+		})
+	}
+}
+
+func TestFirstPhotoMixedModelAndReasoning(t *testing.T) {
+	for _, picker := range []string{"model", "reasoning"} {
+		t.Run(picker, func(t *testing.T) {
+			var calls atomic.Int32
+			mgr := newPromptDeliveryManager(t, func(st *session.State) {
+				calls.Add(1)
+				if st.GetSelectedModelID() != "openai/gpt-5" || st.GetSelectedReasoning() != "high" {
+					t.Errorf("model=%q reasoning=%q", st.GetSelectedModelID(), st.GetSelectedReasoning())
+				}
+			})
+			mgr.Cfg().Agent.Model = "openai/gpt-4o"
+			_, _, h, sid := startPromptDeliveryServer(t, mgr)
+			model, level := "openai/gpt-5", "high"
+			for _, field := range []string{"model", "reasoning"} {
+				var err error
+				if field == picker {
+					value := model
+					if field == "reasoning" {
+						value = level
+					}
+					_, err = h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: sid, ConfigID: field, Value: value})
+				} else {
+					ch := session.SettingsChange{Model: &model}
+					if field == "reasoning" {
+						ch = session.SettingsChange{Reasoning: &level}
+					}
+					_, err = h.ApplySessionSettings(t.Context(), sid, ch)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil); err != nil || calls.Load() != 1 {
+				t.Fatalf("calls=%d, err=%v", calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestInvalidPhotoMetadataRestoresDraft(t *testing.T) {
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { t.Error("unexpected generation") })
+	_, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: sid, ConfigID: "reasoning", Value: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a server configuration change after selection but before POST.
+	next := reasoningHTTPConfig()
+	next.Paths = mgr.Cfg().Paths
+	next.Agent.Model = "openai/gpt-4o"
+	mgr.ReplaceConfig(next)
+	_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("unclassified refusal: %v", err)
+	}
+}
+
+func TestRefusedPhotoRetryChecksRevision(t *testing.T) {
+	ts, mgr, _, _ := newPromptDeliveryServer(t, func(*session.State) { t.Error("unexpected generation") })
+	var posts atomic.Int32
+	rt := settingsDelayTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPost && posts.Add(1) == 2 {
+			// A browser changes permissions after the retry read its snapshot.
+			ask := "ask"
+			_, err := mgr.ApplySessionSettings(req.Context(), req.Header.Get("X-FoxxyCode-Session-ID"),
+				session.SettingsChange{PermissionMode: &ask, SessionOnly: true})
+			if err != nil {
+				return nil, err
+			}
+		}
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL, HTTPClient: &http.Client{Transport: rt}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: mgr.Cfg().Paths.CWD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := res.SessionID
+	edit := "accept_edits"
+	if _, err = h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{PermissionMode: &edit, SessionOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"/model openai/gpt-4o\ninspect", "inspect"} {
+		_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, text), noopSender{}, nil)
+		if !remote.ImagesRefused(err) {
+			t.Fatalf("expected refusal, got %v", err)
+		}
+	}
+	if !strings.Contains(err.Error(), session.ErrSettingsChanged.Error()) || mgr.SessionByID(sid).GetPermissionMode() != "ask" {
+		t.Fatalf("expected conflict preserving ask, got %v", err)
 	}
 }
