@@ -1270,14 +1270,18 @@ func TestLiteralHistoryNeverBindsLaterPaste(t *testing.T) {
 
 type permissionTurnBackend struct {
 	*attachmentTabBackend
+	permissions                               chan string
 	started, finish, changed, reply, selected chan struct{}
 }
 
 func (*permissionTurnBackend) SessionByID(string) *session.State { return nil }
 
 func (b *permissionTurnBackend) ApplySessionSettings(_ context.Context, _ string, ch session.SettingsChange) (acp.SessionSettings, error) {
-	if ch.PermissionMode != nil && *ch.PermissionMode == "ask" {
-		close(b.changed)
+	if ch.PermissionMode != nil {
+		b.permissions <- *ch.PermissionMode
+		if *ch.PermissionMode == "ask" {
+			close(b.changed)
+		}
 	}
 	if ch.Model != nil {
 		close(b.selected)
@@ -1304,6 +1308,7 @@ func TestPermissionDuringAttachmentTurn(t *testing.T) {
 		a.remoteURL = "http://example.invalid"
 		a.tasksReading = true
 		b := &permissionTurnBackend{
+			permissions:          make(chan string, 2),
 			attachmentTabBackend: &attachmentTabBackend{&dropBackend{}},
 			started:              make(chan struct{}), finish: make(chan struct{}), changed: make(chan struct{}),
 			reply: make(chan struct{}), selected: make(chan struct{}),
@@ -1322,7 +1327,7 @@ func TestPermissionDuringAttachmentTurn(t *testing.T) {
 			t.Fatal("prompt did not start")
 		}
 		if withFile {
-			a.onSubmit("/model later")
+			a.onSubmit("/model later /permissions bypass")
 		}
 		a.onSubmit("/permissions ask")
 		delayed := false
@@ -1348,6 +1353,14 @@ func TestPermissionDuringAttachmentTurn(t *testing.T) {
 		a.workers.Wait()
 		a.stopSpinner()
 		a.Close()
+		close(b.permissions)
+		var applied []string
+		for mode := range b.permissions {
+			applied = append(applied, mode)
+		}
+		if strings.Join(applied, ",") != "ask" {
+			t.Errorf("delayed command changed permissions: %v", applied)
+		}
 		if delayed {
 			select {
 			case <-b.changed:
@@ -1501,5 +1514,30 @@ func TestBusyRetryPrecedesLaterSelection(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no retry")
+	}
+}
+
+func TestInvalidToolsetRestoresPictureDraft(t *testing.T) {
+	a := newReasoningAppOver(t, func(base backend) backend {
+		base.(*session.Manager).Cfg().Models[0].Multimodal = true
+		return base
+	})
+	defer a.Close()
+	a.editor.SetText("/toolset missing inspect ")
+	a.attachImage([]byte("image"), "image/png", "image.png")
+	before := a.editor.PendingText()
+	a.editor.HandleInput([]byte("\r"))
+	timeout := time.After(5 * time.Second)
+	for a.turnActive {
+		select {
+		case u := <-a.updatesCh:
+			a.applyLoopMessage(u)
+		case <-timeout:
+			t.Fatal("prompt did not return")
+		}
+	}
+	got := a.editor.PendingText()
+	if parts := a.imagePartsFor(got); got != before || len(parts) != 1 || parts[0].Name != "image.png" || !strings.Contains(transcriptText(a), "unknown toolset") {
+		t.Fatalf("refused draft %q became %q with %d files, chat: %s", before, got, len(parts), transcriptText(a))
 	}
 }

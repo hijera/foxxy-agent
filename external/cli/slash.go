@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
@@ -146,6 +147,15 @@ func (a *App) dispatchSettings(text string, fields []string) bool {
 	return true
 }
 
+// A standalone permission pick can pass a compound command waiting for
+// image delivery. Serialize only the actual permission writes, so a newer
+// successful pick cannot be undone by the delayed command.
+type permissionOrder struct {
+	next    uint64 // assigned by the UI before dispatch
+	mu      sync.Mutex
+	applied uint64 // protected by mu
+}
+
 // applySettings sends settings changes to the manager in order. The notice
 // comes back as a session_settings update (updates.go), which is where the
 // footer follows the change too.
@@ -155,15 +165,45 @@ func (a *App) applySettings(changes ...session.SettingsChange) {
 	// Keep them ordered with one another, even while a model is pending.
 	permissions := len(changes) == 1 && changes[0].PermissionMode != nil &&
 		changes[0].Model == nil && changes[0].Reasoning == nil && changes[0].Mode == nil && changes[0].Toolset == nil
+	var order *permissionOrder
+	var seq uint64
+	if slices.ContainsFunc(changes, func(ch session.SettingsChange) bool { return ch.PermissionMode != nil }) {
+		order = a.permissionOrder[sessionID]
+		if order == nil {
+			order = &permissionOrder{}
+			a.permissionOrder[sessionID] = order
+		}
+		order.next++
+		seq = order.next
+	}
+	apply := func(ch session.SettingsChange) bool {
+		if ch.PermissionMode != nil {
+			order.mu.Lock()
+			defer order.mu.Unlock()
+			if seq < order.applied {
+				ch.PermissionMode = nil
+				if ch.Empty() {
+					return true
+				}
+			}
+		}
+		ch.Source = "console"
+		snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
+		if err != nil {
+			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
+			return false
+		}
+		if ch.PermissionMode != nil {
+			order.applied = seq
+		}
+		_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
+		return true
+	}
 	a.orderWrite(sessionID, permissions, func() bool {
 		for _, ch := range changes {
-			ch.Source = "console"
-			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
-			if err != nil {
-				_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
+			if !apply(ch) {
 				return false
 			}
-			_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
 		}
 		return true
 	})

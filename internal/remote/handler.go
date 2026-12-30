@@ -509,6 +509,8 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 // browser's.
 func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.SessionSetConfigOptionParams) (*acp.SessionSetConfigOptionResult, error) {
 	st := h.session(params.SessionID)
+	var ch session.SettingsChange
+	var key string
 	var seq uint64
 	if params.ConfigID == "model" || params.ConfigID == "reasoning" {
 		h.mu.Lock()
@@ -538,29 +540,8 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		if !known {
 			return nil, fmt.Errorf("unknown model value: %q", params.Value)
 		}
-		err := h.patchSelectedModel(ctx, params.SessionID, params.Value)
-		if err != nil && !isNotFound(err) {
-			return nil, err
-		}
-		h.mu.Lock()
-		ch := session.SettingsChange{Model: &params.Value}
-		if st.recordWrite(seq, ch, 0)[session.SettingModel] {
-			h.mu.Unlock()
-			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
-		}
-		st.modelID = params.Value
-		st.supersedePending(ch)
-		if isNotFound(err) {
-			st.pendingModel = params.Value
-		}
-		h.mu.Unlock()
-		if sender := h.currentSender(); sender != nil {
-			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
-				SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
-				ConfigOptions: h.configOptions(st),
-			})
-		}
-		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		ch.Model = &params.Value
+		key = "selectedModelId"
 	case "reasoning":
 		if err := h.ensureModels(ctx); err != nil {
 			return nil, err
@@ -599,29 +580,9 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 				return nil, fmt.Errorf("unknown reasoning value: %q", value)
 			}
 		}
-		err := h.patchSelectedReasoning(ctx, params.SessionID, value)
-		if err != nil && !isNotFound(err) {
-			return nil, err
-		}
-		h.mu.Lock()
-		ch := session.SettingsChange{Reasoning: &value}
-		if st.recordWrite(seq, ch, 0)[session.SettingReasoning] {
-			h.mu.Unlock()
-			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
-		}
-		st.reasoning = value
-		st.supersedePending(ch)
-		if isNotFound(err) {
-			st.pendingReasoning = value
-		}
-		h.mu.Unlock()
-		if sender := h.currentSender(); sender != nil {
-			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
-				SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
-				ConfigOptions: h.configOptions(st),
-			})
-		}
-		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		params.Value = value
+		ch.Reasoning = &value
+		key = "selectedReasoning"
 	case "permission_mode":
 		// The server's own setter decides, as it does for its browser.
 		value := params.Value
@@ -638,6 +599,43 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 	default:
 		return nil, fmt.Errorf("unknown config option: %q", params.ConfigID)
 	}
+
+	snap, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value})
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	h.mu.Lock()
+	superseded := st.recordWrite(seq, ch, snap.Version)
+	if superseded[params.ConfigID] || (snap.Version != 0 && snap.Version < st.settingsVersion) {
+		h.mu.Unlock()
+		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+	}
+	st.supersedePending(ch)
+	if snap.Version != 0 {
+		st.keepNewerSettings(&snap, superseded)
+		h.mirrorSettingsLocked(st, snap)
+	} else if ch.Model != nil {
+		// Older servers can return an empty success. Only a missing
+		// session needs the selection sent again on the first prompt.
+		st.modelID = params.Value
+		if isNotFound(err) {
+			st.pendingModel = params.Value
+		}
+	} else {
+		st.reasoning = params.Value
+		if isNotFound(err) {
+			st.pendingReasoning = params.Value
+		}
+	}
+	h.mu.Unlock()
+	options := h.configOptions(st)
+	if sender := h.currentSender(); sender != nil {
+		_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
+			SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
+			ConfigOptions: options,
+		})
+	}
+	return &acp.SessionSetConfigOptionResult{ConfigOptions: options}, nil
 }
 
 // HandleSessionCancel asks the server to stop, then signals only the matching

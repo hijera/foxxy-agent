@@ -1445,8 +1445,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			}
 			defer upload.Discard()
 		}
-		if !profileChange.Empty() || len(inlineFiles) > 0 {
-			profileRevision, err = s.mgr.CommitPromptSettings(sid, profileChange, profileRevision)
+		if len(inlineFiles) == 0 && !profileChange.Empty() {
+			err = s.mgr.ApplySessionSettingsIfCurrent(sid, profileChange, profileRevision)
 			if errors.Is(err, session.ErrSettingsChanged) {
 				// Even a change unrelated to the model can prevent ask mode
 				// or a restricted toolset from being installed. Never run
@@ -1458,8 +1458,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
-		// See the same block in handleChatCompletions: the relay is opened for every profile
-		// turn after locked admission and any profile settings change.
+		// With files the manager validates the profile and inline commands
+		// together. A refusal after streaming starts travels in the error frame.
 		var bridge *Sender
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, body.Stream)
 		defer cancelProfile()
@@ -1482,6 +1482,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			promptOpts.RequirePictures = body.RequireInlineFiles
 			promptOpts.PreparedPictures = prepared
 			promptOpts.Upload = upload
+			promptOpts.PictureSettings = profileChange
 			promptOpts.PictureRevision = &profileRevision
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {

@@ -1491,7 +1491,9 @@ type PromptRunOpts struct {
 	PreparedPictures *PreparedPictures
 	// Upload holds originals staged by HTTP under the composer's turn lock.
 	Upload *AssetUpload
-	// PictureRevision binds HTTP uploads to the accepted profile settings.
+	// HTTP profile selections and inline commands commit together against
+	// the revision observed before staging the files.
+	PictureSettings SettingsChange
 	PictureRevision *uint64
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
@@ -2078,7 +2080,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if takeCommands {
 			taken, change, err := splitPromptSettings(params.Prompt, "command", restricted, true)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%w: %w", ErrInvalidPictureSettings, err)
 			}
 			params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
 			if !change.Empty() {
@@ -2090,6 +2092,9 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if operatorTurn {
 		var active bool
 		if len(parts) != 0 {
+			if opts != nil && !opts.PictureSettings.Empty() {
+				turnSettings = append([]SettingsChange{opts.PictureSettings}, turnSettings...)
+			}
 			active, err = m.admitPictureSettings(params.SessionID, state, turnSettings, opts, upload)
 			if err != nil {
 				return nil, err
@@ -2333,7 +2338,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			break
 		}
 		cfg := m.activeCfg()
-		images, droppedNote, saveErr := PrepareQueuedFiles(cfg, state.EffectiveModelID(cfg), sessionDir, queued...)
+		queuedUpload, droppedNote, saveErr := stageQueuedFiles(cfg, state.EffectiveModelID(cfg), sessionDir, queued...)
 		if droppedNote != "" {
 			m.log.Warn("queued images dropped for a model that takes none", "session_id", params.SessionID, "messages", len(queued))
 		}
@@ -2344,8 +2349,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			state.AppendUILogError(CountUserTurns(state.GetMessages()), ErrQueuedAttachmentSave.Error())
 			return nil, ErrQueuedAttachmentSave
 		}
-		if len(images) > 0 {
-			state.SetPendingImageParts(images)
+		if queuedUpload != nil {
+			state.SetPendingImageParts(queuedUpload.parts)
 		}
 		rev := state.MessagesRev()
 		state.markNextPromptQueued(len(queued))
@@ -2410,10 +2415,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		// cancelling anything, and its message is as unread as one a Stop took.
 		unread := !run.handledGoal && state.MessagesRev() == rev
 		if !unread {
+			queuedUpload.commit()
 			state.CommitQueuedMessages(reserved)
 			queuedAnswered = true
-		}
-		if unread {
+		} else {
+			state.SetPendingImageParts(nil)
+			queuedUpload.Discard()
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
 			// prompt. Unread steer messages were written for a turn that is now

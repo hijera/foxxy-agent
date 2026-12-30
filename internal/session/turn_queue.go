@@ -153,10 +153,19 @@ func inlineImageParts(parts []acp.ImagePartRef) []llm.ImagePart {
 	return out
 }
 
-// PrepareQueuedFiles is shared by the mid-step and turn-boundary readers.
-// Save the originals together so that files with the same name stay distinct,
-// then substitute the copies prepared for each row when it was queued.
+// PrepareQueuedFiles saves the images of messages the agent is reading mid-step.
 func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedMessage) ([]llm.ImagePart, string, error) {
+	upload, note, err := stageQueuedFiles(cfg, modelID, dir, rows...)
+	if upload == nil {
+		return nil, note, err
+	}
+	upload.commit()
+	return upload.parts, note, nil
+}
+
+// At a turn boundary a hook can still refuse the message. Keep ownership
+// of the staged originals until the prompt has entered the conversation.
+func stageQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedMessage) (*AssetUpload, string, error) {
 	var refs []acp.ImagePartRef
 	for _, row := range rows {
 		refs = append(refs, row.ImageParts...)
@@ -175,8 +184,7 @@ func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedM
 		row.pictures.Apply(images[offset:end])
 		offset = end
 	}
-	upload.commit()
-	return images, note, nil
+	return upload, note, nil
 }
 
 // QueuedImagesForModel converts the images of a queued message for delivery to

@@ -580,3 +580,48 @@ func TestPictureRouteHeldThroughFirstRequest(t *testing.T) {
 		t.Fatalf("file turn did not reach provider boundary: %v", err)
 	}
 }
+
+func TestInvalidPictureCommandPreservesProfileAndOnce(t *testing.T) {
+	mgr, sid := newPromptDeliverySession(t, func(*session.State) { t.Error("ran a refused prompt") })
+	server := New(mgr.Cfg(), mgr, slog.Default(), mgr.Cfg().Paths.CWD)
+	t.Cleanup(server.Drain)
+	ts := httptest.NewServer(server.Handler())
+	defer ts.Close()
+	st := mgr.SessionByID(sid)
+	once := "narrow"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &once, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	before := st.GetSelectedToolset()
+	raw := `{"input":"/toolset missing\ninspect","model":"agent","require_inline_files":true,"metadata":{"toolset":"lean"},"inline_files":[{"name":"orphan.png","data_url":"` + queueFeatureImage + `"}]}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", sid)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "invalid_picture_settings") {
+		t.Fatalf("status=%d body=%s err=%v", res.StatusCode, body, err)
+	}
+	if overrides := st.TurnOverrides(); st.GetSelectedToolset() != before || len(overrides) != 1 || overrides[0].Value != once || overrides[0].TurnsLeft != 1 {
+		t.Fatalf("refusal changed toolset to %q or overrides to %+v", st.GetSelectedToolset(), overrides)
+	}
+	if _, err := os.Stat(filepath.Join(session.AssetsPath(st.GetPersistedSessionDir()), "orphan.png")); !os.IsNotExist(err) {
+		t.Fatalf("refused file left on disk: %v", err)
+	}
+}
+
+func TestRemoteInvalidPictureCommandRestoresDraft(t *testing.T) {
+	_, _, h, sid := newPromptDeliveryServer(t, func(*session.State) { t.Error("ran a refused prompt") })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "/toolset missing inspect"}}, ImageParts: []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}}
+	_, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	if !remote.ImagesRefused(err) || !strings.Contains(err.Error(), "unknown toolset") {
+		t.Fatalf("SSE settings refusal: %v", err)
+	}
+}

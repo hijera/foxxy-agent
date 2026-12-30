@@ -478,6 +478,12 @@ error or SSE frame before calling the model. If a write fails while reading
 the queue, the server stops the turn and keeps the unread messages and their
 original files in `after_turn`. You can take them back with `DELETE`.
 
+For a session prompt with inline files, the server checks the settings in
+`metadata` and the commands in the prompt before applying either. An invalid
+settings command returns `400 invalid_picture_settings` or the same code in
+an SSE error frame. The session keeps its previous settings and any
+`--once` choices. The console restores the draft with its attachments.
+
 For queued messages and for `/v1/responses` with `require_inline_files: true`,
 the server checks that the pictures fit the model request. The limits are
 20 pictures and 20 MiB in total, with at most 5 MiB of base64 per picture.

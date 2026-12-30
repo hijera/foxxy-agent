@@ -65,7 +65,8 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				fn()
 			}
 		}
-		refused := remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrSettingsChanged) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
+		refused := remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrInvalidPictureSettings) ||
+			errors.Is(u.err, session.ErrSettingsChanged) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
 			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile)
 		if u.sessionID != a.sessionID {
 			r := a.otherReturns[u.sessionID]

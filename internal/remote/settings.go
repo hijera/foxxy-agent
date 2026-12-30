@@ -130,10 +130,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if ch.Turns > 0 {
 		body["turns"] = ch.Turns
 	}
-	var out struct {
-		Settings acp.SessionSettings `json:"settings"`
-	}
-	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
+	snap, err := h.patchSettings(ctx, sid, body)
 	if err != nil && !isNotFound(err) {
 		return acp.SessionSettings{}, err
 	}
@@ -154,16 +151,16 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	// A reply includes the entire snapshot. A newer write may have
 	// completed while this request was in flight, even if one of the
 	// PATCHes raced the creation of the session and returned 404.
-	superseded := st.recordWrite(seq, ch, out.Settings.Version)
+	superseded := st.recordWrite(seq, ch, snap.Version)
 	if len(superseded) > 0 {
 		remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
 		if len(remaining) == 0 {
-			snap := h.localSettingsLocked(sid, st)
+			snap = h.localSettingsLocked(sid, st)
 			h.mu.Unlock()
 			return snap, nil
 		}
 		ch = remaining[0]
-		st.keepNewerSettings(&out.Settings, superseded)
+		st.keepNewerSettings(&snap, superseded)
 	}
 	if isNotFound(err) {
 		if ch.Turns == 0 {
@@ -187,7 +184,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 			st.pendingSettings = withoutPending(st.pendingSettings, changedFields(ch), true)
 		}
 		st.pendingSettings = append(st.pendingSettings, ch)
-		snap := h.localSettingsLocked(sid, st)
+		snap = h.localSettingsLocked(sid, st)
 		h.mu.Unlock()
 		if sender := h.currentSender(); sender != nil {
 			_ = sender.SendSessionUpdate(sid, acp.SessionSettingsUpdate{
@@ -199,10 +196,18 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		return snap, nil
 	}
 	st.supersedePending(ch)
-	h.mirrorSettingsLocked(st, out.Settings)
-	st.overlayDefaults(&out.Settings)
+	h.mirrorSettingsLocked(st, snap)
+	st.overlayDefaults(&snap)
 	h.mu.Unlock()
-	return out.Settings, nil
+	return snap, nil
+}
+
+func (h *Handler) patchSettings(ctx context.Context, sid string, body map[string]any) (acp.SessionSettings, error) {
+	var out struct {
+		Settings acp.SessionSettings `json:"settings"`
+	}
+	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
+	return out.Settings, err
 }
 
 // Between confirmed snapshots the server's version wins, even if it
@@ -764,7 +769,7 @@ func (h *Handler) patchJSONInto(ctx context.Context, path string, in interface{}
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		return h.remoteError(res, body)
 	}
 	if out == nil || len(body) == 0 {

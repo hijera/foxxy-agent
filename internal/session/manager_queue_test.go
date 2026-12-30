@@ -520,7 +520,7 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 		doRefuse := refuse && idx > 0
 		mu.Unlock()
 		if idx == 0 {
-			if _, _, err := mgr.EnqueueTurnMessageWithMode(sid, "deferred", session.QueueModeAfterTurn, nil); err != nil {
+			if _, _, err := mgr.EnqueueTurnMessageWithMode(sid, "deferred", session.QueueModeAfterTurn, []acp.ImagePartRef{{Name: "shot.txt", DataURL: "data:text/plain;base64,QQ=="}}); err != nil {
 				t.Error(err)
 			}
 			st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text})
@@ -532,9 +532,17 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text})
 		return string(acp.StopReasonEndTurn), nil
 	}
-	mgr, sid = newQueueManagerWith(t, run)
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	mgr = session.NewManager(cfg, noopSender{}, run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid = res.SessionID
 
-	_, err := mgr.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "start"}}})
+	_, err = mgr.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "start"}}})
 	if err == nil || !strings.Contains(err.Error(), "prompt rejected by hook") {
 		t.Fatalf("HandleSessionPrompt = %v, want the hook's refusal", err)
 	}
@@ -545,6 +553,16 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 	if err != nil || len(rows) != 1 || rows[0].Text != "deferred" || rows[0].Mode != session.QueueModeAfterTurn {
 		t.Fatalf("queued after the refusal = %+v, %v; want the deferred message back", rows, err)
 	}
+
+	assets := session.AssetsPath(mgr.SessionByID(sid).GetPersistedSessionDir())
+	checkFiles := func(want int) {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(assets, "shot*.txt"))
+		if err != nil || len(files) != want {
+			t.Fatalf("want %d saved attachments, got %v, %v", want, files, err)
+		}
+	}
+	checkFiles(0)
 
 	// It is still the next turn's to read, once its own prompt has been answered.
 	mu.Lock()
@@ -559,6 +577,7 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 	if rows, err := mgr.QueuedTurnMessages(sid); err != nil || len(rows) != 0 {
 		t.Fatalf("queued after the next turn = %+v, %v; it was read", rows, err)
 	}
+	checkFiles(1)
 }
 
 // seenPrompts is the run texts recorded so far, for the test above.

@@ -203,26 +203,7 @@ func queueErrorCode(err error) string {
 
 // patchJSON performs PATCH path with the given body.
 func (h *Handler) patchJSON(ctx context.Context, path string, in interface{}) error {
-	ctx, cancel := context.WithTimeout(ctx, restTimeout)
-	defer cancel()
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	req, err := h.newRequest(ctx, http.MethodPatch, path, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	res, err := h.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
-		return h.remoteError(res, body)
-	}
-	return nil
+	return h.patchJSONInto(ctx, path, in, nil)
 }
 
 // ---- models ----
@@ -290,7 +271,7 @@ func ImagesRefused(err error) bool {
 	if errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
 		return true
 	}
-	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "model_changed" || ae.code == "settings_changed" ||
+	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "model_changed" || ae.code == "settings_changed" || ae.code == "invalid_picture_settings" ||
 		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
 }
 
@@ -486,18 +467,6 @@ func (h *Handler) DeleteSession(ctx context.Context, id string) error {
 
 func (h *Handler) cancelSession(ctx context.Context, id string) error {
 	return h.postJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id)+"/cancel", nil, nil)
-}
-
-func (h *Handler) patchSelectedModel(ctx context.Context, id, model string) error {
-	return h.patchJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id), map[string]interface{}{
-		"selectedModelId": model,
-	})
-}
-
-func (h *Handler) patchSelectedReasoning(ctx context.Context, id, reasoning string) error {
-	return h.patchJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id), map[string]interface{}{
-		"selectedReasoning": reasoning,
-	})
 }
 
 // ToolCallResult fetches the persisted full output of one tool call (ctrl+o

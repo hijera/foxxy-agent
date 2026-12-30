@@ -232,6 +232,10 @@ func (m *Manager) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return snap, err
 }
 
+// ErrInvalidPictureSettings identifies a settings refusal before either
+// the uploaded files or the command was accepted. The client can retry.
+var ErrInvalidPictureSettings = errors.New("invalid attachment prompt settings")
+
 // ErrSettingsChanged means a prompt was prepared against superseded settings.
 var ErrSettingsChanged = errors.New("session settings changed during prompt preparation")
 
@@ -737,15 +741,21 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 			model = ResolveModelID(cfg, *ch.Model)
 		}
 	}
+	// A persistent /reasoning following a metadata model selection
+	// validates against that selection, not the old session model.
+	sessionModel := st.SessionModelID(cfg)
 	for i, ch := range changes {
-		target := ""
+		target := sessionModel
 		if ch.Turns > 0 {
 			target = model
 		}
 		values, err := m.validateSettingsForModel(st, ch, target)
 		if err != nil {
 			st.settingsWriteMu.Unlock()
-			return false, err
+			return false, fmt.Errorf("%w: %w", ErrInvalidPictureSettings, err)
+		}
+		if ch.Turns == 0 && ch.Model != nil {
+			sessionModel = ResolveModelID(cfg, values[SettingModel])
 		}
 		updates[i].values = values
 	}

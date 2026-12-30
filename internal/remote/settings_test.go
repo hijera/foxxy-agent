@@ -582,6 +582,12 @@ func TestFirstSnapshotKeepsRefusedDefaultsVisible(t *testing.T) {
 }
 
 func TestConfirmedPatchesFollowServerVersion(t *testing.T) {
+	for _, field := range []string{"toolset", "model", "reasoning"} {
+		t.Run(field, func(t *testing.T) { testConfirmedPatchOrder(t, field) })
+	}
+}
+
+func testConfirmedPatchOrder(t *testing.T, field string) {
 	first, resume := make(chan struct{}), make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "PATCH" {
@@ -590,12 +596,12 @@ func TestConfirmedPatchesFollowServerVersion(t *testing.T) {
 		}
 		select {
 		case <-first:
-			_, _ = io.WriteString(w, `{"settings":{"toolset":"narrow","version":1}}`)
+			_, _ = io.WriteString(w, `{"settings":{"toolset":"narrow","model":"narrow","reasoning":"low","version":1}}`)
 		default:
 			close(first)
 			select {
 			case <-resume:
-				_, _ = io.WriteString(w, `{"settings":{"toolset":"lean","version":2}}`)
+				_, _ = io.WriteString(w, `{"settings":{"toolset":"lean","model":"lean","reasoning":"high","version":2}}`)
 			case <-r.Context().Done():
 			}
 		}
@@ -606,19 +612,29 @@ func TestConfirmedPatchesFollowServerVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
+	h.models = []remoteModel{{ID: "lean", ReasoningLevels: []string{"low", "high"}}, {ID: "narrow"}}
+	h.defModel = "lean"
+	want, other := "lean", "narrow"
+	if field == "reasoning" {
+		want, other = "high", "low"
+	}
 	write := func(v string) error {
+		if field != "toolset" {
+			_, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: "sess_x", ConfigID: field, Value: v})
+			return err
+		}
 		_, err := h.ApplySessionSettings(t.Context(), "sess_x", session.SettingsChange{Toolset: &v})
 		return err
 	}
 	done := make(chan error, 1)
-	go func() { done <- write("lean") }()
+	go func() { done <- write(want) }()
 	select {
 	case <-first:
 	case <-time.After(5 * time.Second):
 		close(resume)
 		t.Fatal("no PATCH")
 	}
-	last := write("narrow")
+	last := write(other)
 	close(resume)
 	if prev := <-done; prev != nil || last != nil {
 		t.Fatalf("requests %v %v", prev, last)
@@ -627,7 +643,7 @@ func TestConfirmedPatchesFollowServerVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Version != 2 || snap.Toolset != "lean" {
-		t.Errorf("server lean v2, client %s v%d", snap.Toolset, snap.Version)
+	if snap.Version != 2 || snap.Toolset != "lean" || snap.Model != "lean" || snap.Reasoning != "high" {
+		t.Errorf("expected full server snapshot v2, got %+v", snap)
 	}
 }

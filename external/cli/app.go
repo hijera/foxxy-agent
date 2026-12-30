@@ -66,7 +66,8 @@ type App struct {
 	settingsVersion uint64
 	settingsTail    map[string]*settingsWrite // per-session writes and submissions waiting for them
 	permissionTail  map[string]*settingsWrite // independent of image delivery
-	resumingSubmit  bool                      // the UI is replaying a submission at its original place in the sequence
+	permissionOrder map[string]*permissionOrder
+	resumingSubmit  bool // the UI is replaying a submission at its original place in the sequence
 	// The session goal (goal.go): the snapshot on screen and its version; the
 	// versions whose notice was handled already, so the copy of an update that
 	// arrives down a second stream is not printed twice; whether the running
@@ -249,6 +250,7 @@ func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal,
 		term:            term,
 		themeName:       themeName,
 		plain:           plain,
+		permissionOrder: make(map[string]*permissionOrder),
 		toolBoxes:       map[string]*toolBox{},
 		toolFullCache:   map[string]string{},
 		toolFullPending: map[string]bool{},
