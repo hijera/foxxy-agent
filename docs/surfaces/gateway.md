@@ -583,6 +583,8 @@ such as `/model --once vision/model describe` selects the model for that
 message. A photo with only `/plan --once` in its caption uses Plan for that
 photo. Telegram albums keep the position of the first item in a shared chat.
 A reply on one item and a caption on another reach the same turn.
+If any caption contains a command addressed to another bot, the bot skips
+the entire album before downloading any files.
 
 Send at most 20 MiB per file and 40 MiB per album. The bot processes up to
 two turns with attachments at once. It downloads files directly from the

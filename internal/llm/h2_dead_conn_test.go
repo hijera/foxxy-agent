@@ -201,20 +201,39 @@ func TestProviderStreamRecoversFromADeadHTTP2Connection(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 
-	// NewProvider builds its own client from a clone of the default transport;
-	// let that clone trust the test server's certificate for this test only.
-	dt := http.DefaultTransport.(*http.Transport)
-	prevTLS := dt.TLSClientConfig
-	dt.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test server certificate
-	t.Cleanup(func() { dt.TLSClientConfig = prevTLS })
-
+	// The OS can reuse a previous test's proxy port. Give this test a
+	// dedicated transport with the httptest server's roots and the short
+	// ping intervals, without changing http.DefaultTransport.
 	p := newFreezingProxy(t)
+	proxy := "http://" + p.addr
+	tr, route, err := buildLLMTransport(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	tr.TLSClientConfig.ServerName = u.Hostname()
+	key := providerTransportKey(proxy)
+	providerTransportsMu.Lock()
+	previous, found := providerTransports[key]
+	providerTransports[key] = pooledTransport{t: tr, route: route}
+	providerTransportsMu.Unlock()
+	t.Cleanup(func() {
+		providerTransportsMu.Lock()
+		if found {
+			providerTransports[key] = previous
+		} else {
+			delete(providerTransports, key)
+		}
+		providerTransportsMu.Unlock()
+		tr.CloseIdleConnections()
+	})
+
 	provider, err := NewProvider(ProviderInput{
 		Type:          "openai",
 		Model:         "m",
 		APIKey:        "k",
 		BaseURL:       "https://llm.test:" + u.Port() + "/v1",
-		ProxyURL:      "http://" + p.addr,
+		ProxyURL:      proxy,
 		RetryMax:      2,
 		RetryBase:     time.Millisecond,
 		RetryMaxDelay: time.Millisecond,

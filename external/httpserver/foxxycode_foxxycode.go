@@ -1921,6 +1921,9 @@ func (s *Server) foxxycodeSessionMessagesGet(w http.ResponseWriter, r *http.Requ
 		out["mode"] = string(st.GetMode())
 		// The whole snapshot, versioned: what the composer mirrors and what
 		// it names in metadata.settingsVersion when it sends.
+		// Read before the snapshot. A concurrent change can only make a
+		// conditional write fail, never make an old snapshot look current.
+		out["settingsRevision"] = st.SettingsRevision()
 		if snap, err := s.mgr.SessionSettings(id); err == nil {
 			out["settings"] = snap
 		}
@@ -1971,13 +1974,14 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		// Mode and PermissionMode are the operating mode and the permission
 		// mode; Turns > 0 changes the settings of this request for that many
 		// turns instead of for the session (the --count of a command).
-		Mode           *string   `json:"mode"`
-		PermissionMode *string   `json:"permissionMode"`
-		SessionOnly    bool      `json:"sessionOnly"`
-		Turns          int       `json:"turns"`
-		Tags           *[]string `json:"tags"`
-		Archived       *bool     `json:"archived"`
-		Pinned         *bool     `json:"pinned"`
+		Mode               *string   `json:"mode"`
+		PermissionMode     *string   `json:"permissionMode"`
+		SessionOnly        bool      `json:"sessionOnly"`
+		IfSettingsRevision *uint64   `json:"ifSettingsRevision"`
+		Turns              int       `json:"turns"`
+		Tags               *[]string `json:"tags"`
+		Archived           *bool     `json:"archived"`
+		Pinned             *bool     `json:"pinned"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
@@ -2044,7 +2048,22 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	change.Mode = body.Mode
 	change.PermissionMode = body.PermissionMode
 	if !change.Empty() {
-		snap, err := s.mgr.ApplySessionSettings(r.Context(), id, change)
+		var snap acp.SessionSettings
+		var err error
+		if body.IfSettingsRevision != nil {
+			var revision uint64
+			revision, err = s.mgr.CommitPromptSettings(id, change, *body.IfSettingsRevision)
+			if errors.Is(err, session.ErrSettingsChanged) {
+				s.queueError(w, http.StatusConflict, "settings_changed", err)
+				return
+			}
+			if err == nil {
+				resp["settingsRevision"] = revision
+				snap, err = s.mgr.SessionSettings(id)
+			}
+		} else {
+			snap, err = s.mgr.ApplySessionSettings(r.Context(), id, change)
+		}
 		if err != nil {
 			code := http.StatusBadRequest
 			if isSubagentReadOnly(err) {

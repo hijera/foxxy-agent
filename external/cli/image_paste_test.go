@@ -717,6 +717,20 @@ func retryWithLaterPaste(t *testing.T, remove bool) {
 	}
 }
 
+func TestOversizeReturnAllowsInterrupt(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "first"
+	files := make([]acp.ImagePartRef, maxPastedImages+1)
+	for i := range files {
+		files[i] = acp.ImagePartRef{Name: "other.png", DataURL: "data:image/png;base64,QQ=="}
+	}
+	a.applyQueueResult(queueResult{action: "drop", text: "other", images: files})
+	a.handleGlobalKey([]byte{3})
+	if a.lastCtrlC.IsZero() || len(a.heldReturns) != 1 || len(a.heldReturns[0].ImageParts) != len(files) {
+		t.Fatal("expected an exit confirmation without losing the oversized reply")
+	}
+}
+
 func TestClearHeldReturn(t *testing.T) {
 	for _, action := range []string{"Ctrl+C", "Backspace", "switch session"} {
 		t.Run(action, func(t *testing.T) {

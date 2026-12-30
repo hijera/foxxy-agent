@@ -86,7 +86,7 @@ var errWaylandUnavailable = errors.New("cannot query Wayland clipboard")
 func readWayland(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error)) (Image, error) {
 	types, err := run(ctx, "wl-paste", "--list-types")
 	if err != nil {
-		if errors.Is(err, errOutputTooLarge) {
+		if errors.Is(err, errOutputTooLarge) || errors.Is(err, errListTooLarge) {
 			return Image{}, err
 		}
 		if exitCode(err) == 1 {

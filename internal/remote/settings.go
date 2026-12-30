@@ -93,23 +93,77 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		return acp.SessionSettings{}, fmt.Errorf("remote: settings need a session id")
 	}
 	st := h.session(sid)
-	// A refused first prompt may have created the session. Commit a held
-	// default before arming a newer override, never on a later retry that
-	// would silently disarm it.
+	h.mu.Lock()
+	st.writeSeq++
+	seq := st.writeSeq
+	var base session.SettingsChange
 	if ch.Turns > 0 {
+		base = st.heldDefaultsFor(ch)
+	}
+	h.mu.Unlock()
+	var revision *uint64
+	if !base.Empty() {
+		// Only restore a held default if no intervening PATCH has changed
+		// the session. The response carries the revision for the override.
+		var err error
+		revision, err = h.readSettingsRevision(ctx, sid, st)
+		if err != nil && !isNotFound(err) {
+			return acp.SessionSettings{}, err
+		}
+		if revision == nil {
+			// A missing session or older server cannot guard the two
+			// writes. Keep the pair ordered on the next prompt instead.
+			return h.applySettings(ctx, sid, st, seq, ch, nil, true)
+		}
 		h.mu.Lock()
-		base := st.pendingDefaultsFor(ch)
+		base = st.heldDefaultsFor(ch)
 		h.mu.Unlock()
 		if !base.Empty() {
-			if _, err := h.ApplySessionSettings(ctx, sid, base); err != nil {
+			if _, err := h.applySettings(ctx, sid, st, seq, base, revision, false); err != nil {
 				return acp.SessionSettings{}, err
 			}
 		}
 	}
-	h.mu.Lock()
-	st.writeSeq++
-	seq := st.writeSeq
-	h.mu.Unlock()
+	return h.applySettings(ctx, sid, st, seq, ch, revision, false)
+}
+
+// Keep a baseline for comparing the server snapshot after a conflict.
+// A newer choice made on another client must also supersede a held default.
+func (h *Handler) readSettingsRevision(ctx context.Context, sid string, st *sessionState) (*uint64, error) {
+	var probe struct {
+		Revision *uint64              `json:"settingsRevision"`
+		Settings *acp.SessionSettings `json:"settings"`
+	}
+	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe); err != nil {
+		return nil, err
+	}
+	if probe.Revision != nil && probe.Settings != nil {
+		h.mu.Lock()
+		h.mirrorSettingsLocked(st, *probe.Settings)
+		h.mu.Unlock()
+	}
+	return probe.Revision, nil
+}
+
+// A temporary selection can arrive before the first prompt is accepted
+// or after a refusal. In either case its base must precede it on the server.
+func (st *sessionState) heldDefaultsFor(ch session.SettingsChange) session.SettingsChange {
+	held := st.pendingPromptSettings
+	if st.turn != nil {
+		sent := st.turn.defaults
+		sent.discardSuperseded(st)
+		held.pendingSettings = append(slices.Clone(sent.pendingSettings), held.pendingSettings...)
+		if held.pendingModel == "" {
+			held.pendingModel = sent.pendingModel
+		}
+		if held.pendingReasoning == "" {
+			held.pendingReasoning = sent.pendingReasoning
+		}
+	}
+	return held.pendingDefaultsFor(ch)
+}
+
+func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionState, seq uint64, ch session.SettingsChange, revision *uint64, deferWrite bool) (acp.SessionSettings, error) {
 	body := map[string]interface{}{}
 	if ch.Model != nil {
 		body["selectedModelId"] = *ch.Model
@@ -130,13 +184,40 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if ch.Turns > 0 {
 		body["turns"] = ch.Turns
 	}
-	snap, hasSnapshot, err := h.patchSettings(ctx, sid, body)
+	var snap acp.SessionSettings
+	var hasSnapshot bool
+	var err error
+	if !deferWrite {
+		if revision != nil {
+			h.mu.Lock()
+			newer := st.newerWrite(seq, ch)
+			h.mu.Unlock()
+			if newer {
+				return h.SessionSettings(sid)
+			}
+		}
+		snap, hasSnapshot, err = h.patchSettings(ctx, sid, body, revision)
+	}
 	if err != nil && !isNotFound(err) {
+		var ae *apiError
+		if revision != nil && errors.As(err, &ae) && ae.code == "settings_changed" {
+			h.mu.Lock()
+			newer := st.newerWrite(seq, ch)
+			h.mu.Unlock()
+			if newer {
+				return h.SessionSettings(sid)
+			}
+			// A different client may have won. Do not retry this PATCH
+			// or silently replay the superseded default on the next POST.
+			if _, refreshErr := h.readSettingsRevision(ctx, sid, st); refreshErr != nil {
+				return acp.SessionSettings{}, errors.Join(err, refreshErr)
+			}
+		}
 		return acp.SessionSettings{}, err
 	}
 	// A new session cannot validate a PATCH. Check the current server
 	// catalog before acknowledging a named preset, even during a reload.
-	if isNotFound(err) && ch.Toolset != nil && *ch.Toolset != config.ToolsetDefault {
+	if (deferWrite || isNotFound(err)) && ch.Toolset != nil && *ch.Toolset != config.ToolsetDefault {
 		var info struct {
 			Toolsets []string `json:"toolsets"`
 		}
@@ -165,42 +246,11 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if !hasSnapshot {
 		// A 204 acknowledges just the named fields. Unlike a missing
 		// session, it must never replay the change on the next prompt.
-		missing := isNotFound(err)
-		if ch.Turns == 0 {
-			st.supersedePending(ch)
-			if ch.Model != nil {
-				st.modelID = *ch.Model
-			}
-			if ch.Reasoning != nil {
-				st.reasoning = *ch.Reasoning
-			}
-			if ch.Toolset != nil {
-				st.toolset = *ch.Toolset
-			}
-			if ch.Mode != nil {
-				st.mode = *ch.Mode
-			}
-			if ch.PermissionMode != nil {
-				st.permissionMode = *ch.PermissionMode
-			}
-		} else {
-			st.pendingSettings = withoutPending(st.pendingSettings, changedFields(ch), true)
-		}
+		missing := deferWrite || isNotFound(err)
+		st.supersedePending(ch)
+		st.applyWithoutSnapshot(ch, missing)
 		if missing {
 			st.pendingSettings = append(st.pendingSettings, ch)
-		} else {
-			st.settingsRevision++
-			st.awaitingSettings = false
-			st.overrides = slices.DeleteFunc(st.overrides, func(o acp.TurnOverride) bool {
-				return settingValue(ch, o.Setting) != nil && (ch.Turns == 0 || !o.Active)
-			})
-			if ch.Turns > 0 {
-				for _, field := range settingNames {
-					if v := settingValue(ch, field); v != nil {
-						st.overrides = append(st.overrides, acp.TurnOverride{Setting: field, Value: *v, TurnsLeft: ch.Turns})
-					}
-				}
-			}
 		}
 		snap = h.sessionSettingsLocked(sid, st)
 		h.mu.Unlock()
@@ -220,11 +270,63 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return snap, nil
 }
 
-func (h *Handler) patchSettings(ctx context.Context, sid string, body map[string]any) (acp.SessionSettings, bool, error) {
+func (st *sessionState) newerWrite(seq uint64, ch session.SettingsChange) bool {
+	for i, name := range settingNames {
+		if st.lastWrite[i] > seq && settingValue(ch, name) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// A legacy selector and an ordinary PATCH must disarm the same fields.
+func (st *sessionState) applyWithoutSnapshot(ch session.SettingsChange, missing bool) {
+	if ch.Turns == 0 {
+		if ch.Model != nil {
+			st.modelID = *ch.Model
+		}
+		if ch.Reasoning != nil {
+			st.reasoning = *ch.Reasoning
+		}
+		if ch.Toolset != nil {
+			st.toolset = *ch.Toolset
+		}
+		if ch.Mode != nil {
+			st.mode = *ch.Mode
+		}
+		if ch.PermissionMode != nil {
+			st.permissionMode = *ch.PermissionMode
+		}
+	}
+	if missing {
+		return
+	}
+	st.settingsRevision++
+	st.awaitingSettings = false
+	st.overrides = slices.DeleteFunc(st.overrides, func(o acp.TurnOverride) bool {
+		return settingValue(ch, o.Setting) != nil && (ch.Turns == 0 || !o.Active)
+	})
+	if ch.Turns > 0 {
+		for _, field := range settingNames {
+			if v := settingValue(ch, field); v != nil {
+				st.overrides = append(st.overrides, acp.TurnOverride{Setting: field, Value: *v, TurnsLeft: ch.Turns})
+			}
+		}
+	}
+}
+
+func (h *Handler) patchSettings(ctx context.Context, sid string, body map[string]any, revision *uint64) (acp.SessionSettings, bool, error) {
+	if revision != nil {
+		body["ifSettingsRevision"] = *revision
+	}
 	var out struct {
+		Revision *uint64              `json:"settingsRevision"`
 		Settings *acp.SessionSettings `json:"settings"`
 	}
 	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
+	if revision != nil && out.Revision != nil {
+		*revision = *out.Revision
+	}
 	if out.Settings == nil {
 		return acp.SessionSettings{}, false, err
 	}
@@ -322,15 +424,20 @@ type pendingPromptSettings struct {
 	pendingModel, pendingReasoning string
 	// Only the fields changed by another successful setter while the
 	// request was in flight must be skipped on restoration.
-	versions    [len(settingNames)]uint64
-	unconfirmed bool
+	versions, turnVersions [len(settingNames)]uint64
+	unconfirmed            bool
 }
 
 func (h *Handler) takePendingSettings(st *sessionState) pendingPromptSettings {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	pending := st.pendingPromptSettings
-	st.pendingPromptSettings = pendingPromptSettings{versions: pending.versions}
+	if st.turn != nil {
+		st.turn.defaults = pending
+		st.turn.defaults.pendingSettings = slices.Clone(pending.pendingSettings)
+		st.turn.defaults.keepDefaults()
+	}
+	st.pendingPromptSettings = pendingPromptSettings{versions: pending.versions, turnVersions: pending.turnVersions}
 	return pending
 }
 
@@ -434,8 +541,16 @@ func (p *pendingPromptSettings) supersedePending(ch session.SettingsChange) {
 	changed := changedFields(ch)
 	for i, name := range settingNames {
 		if changed[name] {
-			p.versions[i]++
+			if ch.Turns > 0 {
+				p.turnVersions[i]++
+			} else {
+				p.versions[i]++
+			}
 		}
+	}
+	if ch.Turns > 0 {
+		p.pendingSettings = withoutPending(p.pendingSettings, changed, true)
+		return
 	}
 	p.remove(changed)
 }
@@ -457,6 +572,8 @@ func (p *pendingPromptSettings) discardSuperseded(st *sessionState) {
 	for i, name := range settingNames {
 		if st.versions[i] != p.versions[i] {
 			changed[name] = true
+		} else if st.turnVersions[i] != p.turnVersions[i] {
+			p.pendingSettings = withoutPending(p.pendingSettings, map[string]bool{name: true}, true)
 		}
 	}
 	if len(changed) > 0 {

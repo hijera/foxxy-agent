@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
@@ -637,5 +638,131 @@ func TestMissingPlanRefusesFilesBeforeChangingSettings(t *testing.T) {
 	st := mgr.SessionByID(sid)
 	if !remote.ImagesRefused(err) || calls.Load() != 0 || st.GetSelectedToolset() == "lean" || len(st.TurnOverrides()) != 0 {
 		t.Fatalf("calls=%d, tools=%q, overrides=%+v, err=%v", calls.Load(), st.GetSelectedToolset(), st.TurnOverrides(), err)
+	}
+}
+
+func TestExplicitAskPlanRefusesFilesBeforeGeneration(t *testing.T) {
+	_, _, h, sid := newPromptDeliveryServer(t, func(s *session.State) { t.Error("runner invoked") })
+	if err := h.HandleSessionSetMode(t.Context(), acp.SessionSetModeParams{SessionID: sid, ModeID: "ask"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+		SessionID:  sid,
+		Meta:       map[string]interface{}{plans.MetaRunPlanSlug: "test"},
+		Prompt:     []acp.ContentBlock{{Type: "text", Text: "run"}},
+		ImageParts: []acp.ImagePartRef{{Name: "diagram.png", DataURL: queueFeatureImage}},
+	}, noopSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("unclassified refusal: %v", err)
+	}
+}
+
+type settingsDelayTransport func(*http.Request) (*http.Response, error)
+
+func (f settingsDelayTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFirstPromptSettingsDuringConcurrentOverride(t *testing.T) {
+	for _, caseName := range []string{"lostDefault", "revertedDefault", "externalChange"} {
+		t.Run(caseName, func(t *testing.T) {
+			ts, mgr, _, _ := newPromptDeliveryServer(t, func(s *session.State) { t.Error("runner invoked") })
+			ch, release := make(chan struct{}), make(chan struct{})
+			var block atomic.Bool
+			rt := settingsDelayTransport(func(req *http.Request) (*http.Response, error) {
+				if caseName != "lostDefault" && req.Method == http.MethodPatch && block.CompareAndSwap(true, false) {
+					close(ch)
+					<-release
+				}
+				resp, err := http.DefaultTransport.RoundTrip(req)
+				if caseName == "lostDefault" && req.Method == http.MethodPost && block.CompareAndSwap(true, false) {
+					close(ch)
+					<-release
+				}
+				return resp, err
+			})
+			h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL, HTTPClient: &http.Client{Transport: rt}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: mgr.Cfg().Paths.CWD})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid := res.SessionID
+			change := func(mode string, n int) error {
+				_, err := h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Mode: &mode, Turns: n})
+				return err
+			}
+			if err = change("ask", 0); err != nil {
+				t.Fatal(err)
+			}
+			send := func() error {
+				_, err := h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+					SessionID:  sid,
+					Prompt:     []acp.ContentBlock{{Type: "text", Text: "/model openai/gpt-4o\ninspect"}},
+					ImageParts: []acp.ImagePartRef{{Name: "diagram.png", DataURL: queueFeatureImage}},
+				}, noopSender{}, nil)
+				if !remote.ImagesRefused(err) {
+					t.Errorf("want refusal, got %v", err)
+				}
+				return nil
+			}
+			want := "ask"
+			if caseName != "lostDefault" {
+				_ = send()
+				want = "debug"
+			}
+			done := make(chan error, 1)
+			block.Store(true)
+			go func() {
+				if caseName == "lostDefault" {
+					done <- send()
+				} else {
+					done <- change("plan", 1)
+				}
+			}()
+			select {
+			case <-ch:
+			case err := <-done:
+				t.Fatalf("ended early %v", err)
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("not intercepted")
+			}
+			switch caseName {
+			case "lostDefault":
+				err = change("plan", 1)
+			case "externalChange":
+				_, err = mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Mode: &want})
+			default:
+				err = change("debug", 0)
+			}
+			close(release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = <-done
+			if caseName == "externalChange" {
+				if err == nil || !strings.Contains(err.Error(), session.ErrSettingsChanged.Error()) {
+					t.Fatalf("want conflict, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			snap, _ := h.SessionSettings(sid)
+			server := mgr.SessionByID(sid)
+			if snap.Mode != want || server.GetMode() != want {
+				t.Fatalf("default=%q, want %q; server=%q overrides=%+v", snap.Mode, want, server.GetMode(), snap.Overrides)
+			}
+			for _, overrides := range [][]acp.TurnOverride{snap.Overrides, server.TurnOverrides()} {
+				if caseName == "lostDefault" {
+					if len(overrides) != 1 || overrides[0].Value != "plan" || overrides[0].TurnsLeft != 1 {
+						t.Errorf("missing --once: %+v", overrides)
+					}
+				} else if len(overrides) > 0 {
+					t.Errorf("stale --once: %+v", overrides)
+				}
+			}
+		})
 	}
 }

@@ -693,3 +693,24 @@ func TestEmptyPatchPreservesUnrelatedSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptySelectorPatchDisarmsPreviousModel(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	defer ts.Close()
+	h, err := NewHandler(Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.models = []remoteModel{{ID: "vision", Multimodal: true}, {ID: "text"}}
+	sid := "sess_x"
+	h.mirrorSettings(sid, acp.SessionSettings{Version: 8, Model: "text", Overrides: []acp.TurnOverride{{Setting: session.SettingModel, Value: "text", TurnsLeft: 1}}})
+	_, err = h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: sid, ConfigID: "model", Value: "vision"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := h.SessionSettings(sid)
+	if got := session.PromptModelID(snap.Model, snap.Overrides, ""); got != "vision" {
+		t.Fatalf("selected=%q, next=%q stale=%+v", snap.Model, got, snap.Overrides)
+	}
+}

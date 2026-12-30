@@ -458,6 +458,13 @@ session, send `selectedToolset` to `PATCH /foxxycode/sessions/{id}` with
 a preset name or `default`. Unknown names return `400` and leave the session settings unchanged. The `settings`
 snapshot includes `toolset` and `toolsetChoices` when presets are available.
 
+To avoid overwriting a concurrent change, read `settingsRevision` from
+`GET /foxxycode/sessions/{id}/messages?limit=1` and pass that number as
+`ifSettingsRevision` in the settings PATCH. A mismatch returns
+`409 settings_changed` without applying the patch. A successful conditional
+PATCH returns the new `settingsRevision` for the next write. This revision
+tracks changes, whereas `settings.version` orders snapshots.
+
 First check that `GET /foxxycode/info` reports `requireInlineFiles: true`.
 Older servers may ignore the requirement and run the request without files.
 Set `require_inline_files` to `true` on `POST /v1/responses` or

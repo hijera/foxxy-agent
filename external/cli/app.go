@@ -836,19 +836,31 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		}
 		return false
 	case "ctrl+c":
-		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy || len(a.heldReturns) > 0 {
+		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy {
 			a.cancelImagePaste()
 			a.editor.SetText("")
 			a.draftImages = nil
 			a.restoreHeldReturn()
 			return true
 		}
+		if n := len(a.heldReturns); n > 0 {
+			// A server can return more files than fit even in an empty
+			// editor. Only consume the key if we recovered a message.
+			a.restoreHeldReturn()
+			if len(a.heldReturns) < n {
+				return true
+			}
+		}
 		if time.Since(a.lastCtrlC) < 2*time.Second {
 			a.requestQuit(nil)
 			return true
 		}
 		a.lastCtrlC = time.Now()
-		a.appendStatus(roleDim, "Press ctrl+c again to exit")
+		if len(a.heldReturns) > 0 {
+			a.appendStatus(roleWarning, "A returned message is still waiting. Press ctrl+c again to exit and discard it.")
+		} else {
+			a.appendStatus(roleDim, "Press ctrl+c again to exit")
+		}
 		return true
 	case "ctrl+d":
 		if a.editor.IsEmpty() {

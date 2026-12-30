@@ -1093,19 +1093,23 @@ func TestDocumentWithoutMIMESubtypeUsesSniffedType(t *testing.T) {
 }
 
 func TestAlbumMentionDoesNotHideAnotherBotsCommand(t *testing.T) {
-	b, r, f := mediaBot(t, true, nil)
-	b.albumWait = time.Minute
-	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
-	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
-	in.Caption = "@tgfake_bot"
-	msg := mustMedia(t, f, in)
-	b.dispatch(t.Context(), f.api, msg)
-	in.Caption = "/clear@different_bot"
-	b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
-	b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
-	b.drain()
-	if r.turns() != 0 {
-		t.Errorf("other bot command reached model: %q, files=%d", r.prompts, len(r.images[0]))
+	for _, caption := range []string{"@tgfake_bot", "@tgfake_bot look"} {
+		t.Run(caption, func(t *testing.T) {
+			b, r, f := mediaBot(t, true, nil)
+			b.albumWait = time.Minute
+			in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", MediaGroupID: "abc"}
+			in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+			in.Caption = caption
+			msg := mustMedia(t, f, in)
+			b.dispatch(t.Context(), f.api, msg)
+			in.Caption = "/clear@different_bot"
+			b.dispatch(t.Context(), f.api, mustMedia(t, f, in))
+			b.flushAlbumsBefore(&tgbotapi.Message{Chat: msg.Chat, From: msg.From})
+			b.drain()
+			if r.turns() != 0 {
+				t.Errorf("other bot command reached model: %q, files=%d", r.prompts, len(r.images[0]))
+			}
+		})
 	}
 }
 

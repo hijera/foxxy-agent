@@ -1385,6 +1385,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if runPlanRefusedInAskMode(model, body.Metadata) {
+			if len(body.InlineFiles) > 0 {
+				s.queueError(w, http.StatusBadRequest, "picture_plan_refused", errors.New("plan cannot be run in ask mode: switch to agent mode first"))
+				return
+			}
 			http.Error(w, `{"error":{"message":"plan cannot be run in ask mode: switch to agent mode first"}}`, http.StatusConflict)
 			return
 		}

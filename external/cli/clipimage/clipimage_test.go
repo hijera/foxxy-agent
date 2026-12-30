@@ -426,6 +426,18 @@ func TestWindowsFileListChecksLocalPathsAndSkipsOtherFiles(t *testing.T) {
 	}
 }
 
+func TestOversizeWaylandListDoesNotFallBackToX11(t *testing.T) {
+	e := env("linux", map[string]string{"DISPLAY": ":0", "WAYLAND_DISPLAY": "w"}, "wl-paste")
+	e.Run = func(context.Context, string, ...string) ([]byte, error) { return nil, errListTooLarge }
+	e.X11 = func(context.Context, string) (Image, error) {
+		t.Fatal("queried X11 after wl-paste exceeded the format list limit")
+		return Image{}, nil
+	}
+	if _, err := Read(t.Context(), e); !errors.Is(err, errListTooLarge) {
+		t.Fatalf("list types: %v", err)
+	}
+}
+
 func TestWaylandListFailureIsNotAnEmptyClipboard(t *testing.T) {
 	_, err := readWayland(t.Context(), func(context.Context, string, ...string) ([]byte, error) { return nil, errOutputTooLarge })
 	if !errors.Is(err, errOutputTooLarge) {

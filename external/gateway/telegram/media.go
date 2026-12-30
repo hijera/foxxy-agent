@@ -523,6 +523,12 @@ func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Messag
 	lead := items[0]
 	var reply *tgbotapi.Message
 	for _, m := range items {
+		// Treat an album as one delivery. A command addressed to another
+		// bot anywhere in the batch rules out downloading any of its files.
+		if forAnotherBot(m, b.botName) {
+			b.log.Debug("telegram: album ignored", "reason", "command for another bot", "chat", m.Chat.ID)
+			return nil, nil, false
+		}
 		if addressedText(lead, b.botName) == "" && addressedText(m, b.botName) != "" {
 			lead = m
 		}
@@ -530,7 +536,7 @@ func (b *Bot) readyMessage(ctx context.Context, job workerJob) (*tgbotapi.Messag
 			reply = m.ReplyToMessage
 		}
 	}
-	if forAnotherBot(lead, b.botName) || (isGroupChat(lead.Chat) && !b.addressed(lead, items)) {
+	if isGroupChat(lead.Chat) && !b.addressed(lead, items) {
 		b.log.Debug("telegram: update ignored", "reason", "not addressed to the bot", "chat", lead.Chat.ID)
 		return nil, nil, false
 	}

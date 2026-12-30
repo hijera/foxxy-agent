@@ -141,6 +141,7 @@ type sessionState struct {
 // remoteTurn is the identity of one locally admitted request, not the server's
 // activity: a browser-owned turn has no local request or cancellation hook.
 type remoteTurn struct {
+	defaults  pendingPromptSettings // held choices while the first POST is in flight
 	cancel    context.CancelFunc
 	cancelled bool
 	sender    acp.UpdateSender
@@ -601,7 +602,7 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		return nil, fmt.Errorf("unknown config option: %q", params.ConfigID)
 	}
 
-	snap, _, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value})
+	snap, _, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value}, nil)
 	if err != nil && !isNotFound(err) {
 		return nil, err
 	}
@@ -615,17 +616,14 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 	if snap.Version != 0 {
 		st.keepNewerSettings(&snap, superseded)
 		h.mirrorSettingsLocked(st, snap)
-	} else if ch.Model != nil {
-		// Older servers can return an empty success. Only a missing
-		// session needs the selection sent again on the first prompt.
-		st.modelID = params.Value
-		if isNotFound(err) {
-			st.pendingModel = params.Value
-		}
 	} else {
-		st.reasoning = params.Value
+		st.applyWithoutSnapshot(ch, isNotFound(err))
 		if isNotFound(err) {
-			st.pendingReasoning = params.Value
+			if ch.Model != nil {
+				st.pendingModel = params.Value
+			} else {
+				st.pendingReasoning = params.Value
+			}
 		}
 	}
 	h.mu.Unlock()
