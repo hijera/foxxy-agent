@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jezek/xgb"
@@ -24,6 +25,7 @@ type clipboardOwner struct {
 	atoms  map[string]xproto.Atom
 	offers map[xproto.Atom][]byte
 	chunk  int
+	pieces atomic.Int32
 	// the INCR transfer in progress
 	to   xproto.Window
 	prop xproto.Atom
@@ -32,7 +34,7 @@ type clipboardOwner struct {
 	busy bool
 }
 
-func ownClipboard(t *testing.T, display string, offers map[string][]byte, chunk int) {
+func ownClipboard(t *testing.T, display string, offers map[string][]byte, chunk int) *clipboardOwner {
 	t.Helper()
 	c, err := xutil.Open(display)
 	if err != nil {
@@ -60,6 +62,7 @@ func ownClipboard(t *testing.T, display string, offers map[string][]byte, chunk 
 		t.Fatal(err)
 	}
 	go o.serve()
+	return o
 }
 
 func (o *clipboardOwner) serve() {
@@ -74,6 +77,9 @@ func (o *clipboardOwner) serve() {
 		case xproto.PropertyNotifyEvent:
 			if o.busy && e.Window == o.to && e.Atom == o.prop && e.State == xproto.PropertyDelete {
 				n := min(o.chunk, len(o.rest))
+				if n > 0 {
+					o.pieces.Add(1)
+				}
 				xproto.ChangeProperty(o.c.Conn, xproto.PropModeReplace, o.to, o.prop, o.typ, 8, uint32(n), o.rest[:n])
 				o.rest = o.rest[n:]
 				if n == 0 {
@@ -123,11 +129,14 @@ func TestReadX11TakesThePictureTheOwnerOffers(t *testing.T) {
 
 func TestReadX11TakesALargePictureInPieces(t *testing.T) {
 	display := xvfbtest.Start(t)
-	data := pngBytes(t, 300, 300) // a few hundred KB of noise
-	ownClipboard(t, display, map[string][]byte{"image/png": data}, 16<<10)
+	data := pngBytes(t, 300, 300)
+	owner := ownClipboard(t, display, map[string][]byte{"image/png": data}, 1<<10)
 	img, err := ReadX11(context.Background(), display)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if pieces := owner.pieces.Load(); pieces < 2 {
+		t.Fatalf("expected a multi-part INCR transfer, got %d chunks", pieces)
 	}
 	if !bytes.Equal(img.Data, data) {
 		t.Fatalf("INCR transfer gave %d bytes, want %d", len(img.Data), len(data))

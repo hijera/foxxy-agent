@@ -759,3 +759,27 @@ func TestPictureRouteReservesOnlyTheOriginalChoice(t *testing.T) {
 		t.Fatalf("commit spent a newer --once: %+v", got)
 	}
 }
+
+func TestPictureSettingsConflictKeepsOnlyEarlierAndConcurrentChoices(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	st.ArmTurnOverride(SettingMode, "plan", 2)
+	toolset, mode, permission := "default", "ask", "ask"
+	changes := []SettingsChange{{Toolset: &toolset}, {Mode: &mode, PermissionMode: &permission, Turns: 1}}
+	u := &AssetUpload{}
+	if _, err := m.admitPictureSettings(st.ID, st, changes, &PromptRunOpts{RequirePictures: true}, u); err != nil {
+		t.Fatal(err)
+	}
+	if st.GetSelectedToolset() != "" || len(st.TurnOverrides()) != 1 {
+		t.Fatal("unaccepted settings visible during preparation")
+	}
+	st.SetSelectedModelID("stub/vision")
+	if err := m.commitUpload(st, u, false); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("want conflict, got %v", err)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Value != "plan" || got[0].TurnsLeft != 2 || st.GetSelectedToolset() != "" || st.GetSelectedModelID() != "stub/vision" {
+		t.Fatalf("refusal changed settings: %+v, tools %q, model %q", got, st.GetSelectedToolset(), st.GetSelectedModelID())
+	}
+}

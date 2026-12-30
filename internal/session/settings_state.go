@@ -219,18 +219,47 @@ func (s *State) preparePictureTurn(model string) *pictureRoute {
 // may run during MCP connection, mention resolution and observer callbacks.
 // Check the route again and keep it stable until the first provider response.
 func (m *Manager) commitUpload(s *State, u *AssetUpload, plan bool) error {
-	if u == nil {
+	if u == nil && !plan {
 		return nil
 	}
-	if r := u.route; r != nil {
-		s.settingsWriteMu.Lock()
-		defer s.settingsWriteMu.Unlock()
-		if plan {
-			// A plan explicitly enters agent mode before starting.
-			r.mode = string(ModeAgent)
+	s.settingsWriteMu.Lock()
+	err := m.commitUploadLocked(s, u, plan)
+	s.settingsWriteMu.Unlock()
+	// Observers may write settings or enqueue another message. At this
+	// point the first request's route is pinned and cannot be redirected.
+	if err == nil && u != nil && u.settings != nil {
+		for _, update := range u.settings.updates {
+			m.publishSettingsChange(s.GetID(), s, update.change, update.notice, update.modeChanged)
 		}
+	}
+	return err
+}
+
+func (m *Manager) commitUploadLocked(s *State, u *AssetUpload, plan bool) error {
+	if u != nil && u.settings != nil {
+		pending := u.settings
+		if s.SettingsRevision() != pending.revision || m.activeCfg() != pending.cfg {
+			return ErrSettingsChanged
+		}
+		for i := range pending.updates {
+			update := &pending.updates[i]
+			update.notice, update.modeChanged = m.writeSettings(s, update.change, update.values)
+		}
+		u.route = s.preparePictureTurn(pending.model)
+	} else if u != nil && u.route != nil {
+		r := u.route
 		if s.EffectiveModelID(m.activeCfg()) != r.model || s.EffectiveMode() != r.mode || s.EffectiveToolset() != r.toolset {
 			return ErrSettingsChanged
+		}
+	}
+	if plan {
+		s.SetMode(string(ModeAgent))
+		s.ClearTurnOverride(SettingMode)
+	}
+	if u != nil && u.route != nil {
+		r := u.route
+		if plan {
+			r.mode = string(ModeAgent)
 		}
 		s.settingsMu.Lock()
 		for name, o := range s.turn.reserved {

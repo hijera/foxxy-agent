@@ -130,7 +130,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	if ch.Turns > 0 {
 		body["turns"] = ch.Turns
 	}
-	snap, err := h.patchSettings(ctx, sid, body)
+	snap, hasSnapshot, err := h.patchSettings(ctx, sid, body)
 	if err != nil && !isNotFound(err) {
 		return acp.SessionSettings{}, err
 	}
@@ -162,7 +162,10 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		ch = remaining[0]
 		st.keepNewerSettings(&snap, superseded)
 	}
-	if isNotFound(err) {
+	if !hasSnapshot {
+		// A 204 acknowledges just the named fields. Unlike a missing
+		// session, it must never replay the change on the next prompt.
+		missing := isNotFound(err)
 		if ch.Turns == 0 {
 			st.supersedePending(ch)
 			if ch.Model != nil {
@@ -183,8 +186,23 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 		} else {
 			st.pendingSettings = withoutPending(st.pendingSettings, changedFields(ch), true)
 		}
-		st.pendingSettings = append(st.pendingSettings, ch)
-		snap = h.localSettingsLocked(sid, st)
+		if missing {
+			st.pendingSettings = append(st.pendingSettings, ch)
+		} else {
+			st.settingsRevision++
+			st.awaitingSettings = false
+			st.overrides = slices.DeleteFunc(st.overrides, func(o acp.TurnOverride) bool {
+				return settingValue(ch, o.Setting) != nil && (ch.Turns == 0 || !o.Active)
+			})
+			if ch.Turns > 0 {
+				for _, field := range settingNames {
+					if v := settingValue(ch, field); v != nil {
+						st.overrides = append(st.overrides, acp.TurnOverride{Setting: field, Value: *v, TurnsLeft: ch.Turns})
+					}
+				}
+			}
+		}
+		snap = h.sessionSettingsLocked(sid, st)
 		h.mu.Unlock()
 		if sender := h.currentSender(); sender != nil {
 			_ = sender.SendSessionUpdate(sid, acp.SessionSettingsUpdate{
@@ -202,12 +220,15 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return snap, nil
 }
 
-func (h *Handler) patchSettings(ctx context.Context, sid string, body map[string]any) (acp.SessionSettings, error) {
+func (h *Handler) patchSettings(ctx context.Context, sid string, body map[string]any) (acp.SessionSettings, bool, error) {
 	var out struct {
-		Settings acp.SessionSettings `json:"settings"`
+		Settings *acp.SessionSettings `json:"settings"`
 	}
 	err := h.patchJSONInto(ctx, "/foxxycode/sessions/"+url.PathEscape(sid), body, &out)
-	return out.Settings, err
+	if out.Settings == nil {
+		return acp.SessionSettings{}, false, err
+	}
+	return *out.Settings, true, err
 }
 
 // Between confirmed snapshots the server's version wins, even if it
@@ -602,6 +623,10 @@ func (h *Handler) SessionSettings(sessionID string) (acp.SessionSettings, error)
 	st := h.session(sid)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.sessionSettingsLocked(sid, st), nil
+}
+
+func (h *Handler) sessionSettingsLocked(sid string, st *sessionState) acp.SessionSettings {
 	snap := h.localSettingsLocked(sid, st)
 	snap.Version = st.settingsVersion
 	snap.ConfiguredPermissionMode = h.serverPermission
@@ -612,7 +637,7 @@ func (h *Handler) SessionSettings(sessionID string) (acp.SessionSettings, error)
 		snap.ReasoningChoices = append([]string(nil), st.reasoningChoices...)
 	}
 	snap.Overrides = mergeOverrides(st.overrides, snap.Overrides)
-	return snap, nil
+	return snap
 }
 
 // overlayDefaults keeps the server snapshot intact for comparisons with

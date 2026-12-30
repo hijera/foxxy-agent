@@ -105,11 +105,8 @@ func Read(ctx context.Context, env Env) (Image, error) {
 	if len(sources) == 0 {
 		return Image{}, errors.New("no clipboard to read: no X display, no wl-paste on a Wayland session")
 	}
-	// The next source is asked whatever this one said: wl-paste exits 1 for
-	// an empty clipboard and for a compositor it cannot reach alike (a stale
-	// WAYLAND_DISPLAY inside tmux), and X may still answer. What is reported
-	// when none has a picture: a picture that could not be taken first, then
-	// an empty clipboard, then the first failure.
+	// Once Wayland lists the formats it owns the answer, even for text
+	// or a corrupt picture. X11 may still hold an unrelated older image.
 	var bad, firstErr error
 	empty := false
 	for _, s := range sources {
@@ -120,8 +117,8 @@ func Read(ctx context.Context, env Env) (Image, error) {
 		if ctx.Err() != nil {
 			return Image{}, ctx.Err()
 		}
-		if err == nil {
-			return img, nil
+		if err == nil || (s.name == "wl-paste" && !errors.Is(err, errWaylandUnavailable)) {
+			return img, err
 		}
 		var b *BadImageError
 		switch {

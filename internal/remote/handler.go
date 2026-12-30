@@ -53,6 +53,7 @@ type Handler struct {
 	models          []remoteModel
 	catalogRevision uint64
 	catalogStale    bool
+	toolsetsStale   bool
 	profiles        []string
 	defModel        string
 	controlCtx      context.Context
@@ -600,7 +601,7 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		return nil, fmt.Errorf("unknown config option: %q", params.ConfigID)
 	}
 
-	snap, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value})
+	snap, _, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value})
 	if err != nil && !isNotFound(err) {
 		return nil, err
 	}

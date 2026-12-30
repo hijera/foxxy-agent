@@ -631,7 +631,7 @@ func TestLargerThanAnnouncedDropWaitsForRoom(t *testing.T) {
 }
 
 func TestPictureBudgetRefusalRestoresDraft(t *testing.T) {
-	for _, refusal := range []error{session.ErrPictureBudget, session.ErrAttachmentSave, session.ErrInvalidInlineFile} {
+	for _, refusal := range []error{session.ErrPictureBudget, session.ErrAttachmentSave, session.ErrInvalidInlineFile, session.ErrSessionTurnBusy, session.ErrPicturePlanRefused} {
 		t.Run(refusal.Error(), func(t *testing.T) {
 			a := multimodalApp(t)
 			a.sessionID = "active"

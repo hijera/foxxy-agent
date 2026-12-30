@@ -1111,11 +1111,18 @@ func TestAlbumMentionDoesNotHideAnotherBotsCommand(t *testing.T) {
 
 func TestCommandSuffixInsideCaptionPathIsNotAnAddress(t *testing.T) {
 	b, r, f := mediaBot(t, true, nil)
-	in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", Caption: "package /src@tgfake_bot.py"}
-	in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
-	msg := mustMedia(t, f, in)
-	msg.CaptionEntities = nil
-	b.dispatch(t.Context(), f.api, msg)
+	for _, caption := range []string{"package /src@tgfake_bot.py", "package /src@tgfake_bot", "package /src@tgfake_bot notes"} {
+		in := tgfake.IncomingMedia{Type: "document", Data: []byte("notes"), FileName: "notes.txt", Caption: caption}
+		in.ChatID, in.UserID, in.ChatType = -100, 9, "group"
+		msg := mustMedia(t, f, in)
+		msg.CaptionEntities = nil
+		b.dispatch(t.Context(), f.api, msg)
+	}
+	for text, want := range map[string]string{"  /help@tgfake_bot notes": "/help notes", "notes @tgfake_bot": "notes"} {
+		if got := addressedText(&tgbotapi.Message{Text: text}, b.botName); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
 	b.drain()
 	if r.turns() != 0 {
 		t.Errorf("unaddressed caption reached model: %q, files=%d", r.prompts, len(r.images[0]))
@@ -1158,4 +1165,36 @@ func TestOverflowBoundsPendingAlbums(t *testing.T) {
 	if n > limit {
 		t.Errorf("%d albums retained before flush for %d worker + %d overflow slots", n, workerQueueCap, cap(b.noticeSlots))
 	}
+}
+
+func TestCompletedAlbumsStillCountAgainstAlbumLimit(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	chat := &tgbotapi.Chat{ID: 9, Type: "private"}
+	from := &tgbotapi.User{ID: 9}
+	// Keep the first album open so the later complete ones have to wait.
+	for i := 0; i < workerQueueCap; i++ {
+		count := maxAlbumItems
+		if i == 0 {
+			count = 1
+		}
+		for j := 0; j < count; j++ {
+			b.dispatch(ctx, f.api, &tgbotapi.Message{From: from, Chat: chat, MessageID: i*maxAlbumItems + j + 1, MediaGroupID: fmt.Sprint(i), Photo: []tgbotapi.PhotoSize{{FileID: "file"}}})
+		}
+	}
+	b.mu.Lock()
+	if len(b.waiting) != 1 {
+		t.Errorf("waiting sessions = %d", len(b.waiting))
+	}
+	for _, jobs := range b.waiting {
+		if len(jobs) != workerQueueCap || !waitingFull(jobs, true) || waitingFull(jobs, false) {
+			t.Errorf("%d jobs, album blocked=%v, text blocked=%v", len(jobs), waitingFull(jobs, true), waitingFull(jobs, false))
+		}
+	}
+	b.mu.Unlock()
+	cancel()
+	b.flushAlbumsBefore(&tgbotapi.Message{From: from, Chat: chat})
+	b.drain()
 }

@@ -717,23 +717,31 @@ func splitPromptSettings(prompt []acp.ContentBlock, source string, sessionOnly, 
 	return out, change, nil
 }
 
-// admitPictureSettings checks the actual destination after the upload, even
-// when HTTP has already fitted the bytes. A concurrent PATCH cannot slip
-// between validation, writing the commands and taking the armed overrides.
+// A prompt can still be refused while connecting MCP or reading a plan.
+// Keep its validated choices private until the files themselves are accepted.
+type pictureSettings struct {
+	cfg                      *config.Config
+	revision                 uint64
+	model, sessionMode, mode string
+	updates                  []pictureUpdate
+}
+
+type pictureUpdate struct {
+	change      SettingsChange
+	values      map[string]string
+	notice      string
+	modeChanged bool
+}
+
 func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, opts *PromptRunOpts, upload *AssetUpload) (bool, error) {
-	type update struct {
-		values      map[string]string
-		notice      string
-		modeChanged bool
-	}
-	updates := make([]update, len(changes))
 	st.settingsWriteMu.Lock()
 	if opts != nil && opts.PictureRevision != nil && *opts.PictureRevision != st.SettingsRevision() {
 		st.settingsWriteMu.Unlock()
 		return false, ErrSettingsChanged
 	}
 	cfg := m.activeCfg()
-	model := PromptModelID(st.SessionModelID(cfg), st.TurnOverrides(), "")
+	overrides := st.TurnOverrides()
+	model := PromptModelID(st.SessionModelID(cfg), overrides, "")
 	// A temporary reasoning choice follows the final turn model even
 	// when its command precedes the model command in the same prompt.
 	for _, ch := range changes {
@@ -744,7 +752,14 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 	// A persistent /reasoning following a metadata model selection
 	// validates against that selection, not the old session model.
 	sessionModel := st.SessionModelID(cfg)
-	for i, ch := range changes {
+	mode := st.GetMode()
+	pending := &pictureSettings{cfg: cfg, revision: st.SettingsRevision(), model: model, sessionMode: mode, mode: mode}
+	for _, o := range overrides {
+		if o.Setting == SettingMode && o.TurnsLeft > 0 {
+			pending.mode = o.Value
+		}
+	}
+	for _, ch := range changes {
 		target := sessionModel
 		if ch.Turns > 0 {
 			target = model
@@ -757,25 +772,28 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 		if ch.Turns == 0 && ch.Model != nil {
 			sessionModel = ResolveModelID(cfg, values[SettingModel])
 		}
-		updates[i].values = values
+		if mode, ok := values[SettingMode]; ok {
+			pending.mode = mode
+			if ch.Turns == 0 {
+				pending.sessionMode = mode
+			}
+		}
+		pending.updates = append(pending.updates, pictureUpdate{change: ch, values: values})
 	}
 	if opts != nil && opts.RequirePictures && !cfg.ModelMultimodal(model) {
 		st.settingsWriteMu.Unlock()
 		return false, &FileModelError{Model: model}
 	}
-	for i, ch := range changes {
-		u := &updates[i]
-		u.notice, u.modeChanged = m.writeSettings(st, ch, u.values)
+	if len(changes) > 0 {
+		upload.settings = pending
+		st.settingsWriteMu.Unlock()
+		// Publish the final snapshot when the accepted turn ends.
+		return true, nil
 	}
 	upload.route = st.preparePictureTurn(model)
 	st.settingsWriteMu.Unlock()
-	// Observers may issue their own settings or queue requests.
-	for i, ch := range changes {
-		u := updates[i]
-		m.publishSettingsChange(id, st, ch, u.notice, u.modeChanged)
-	}
 	active := len(st.TurnOverrides()) > 0
-	if active && len(changes) == 0 {
+	if active {
 		m.PublishSessionSettings(id, st, "", "turn")
 	}
 	return active, nil

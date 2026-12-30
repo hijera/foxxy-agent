@@ -481,8 +481,10 @@ original files in `after_turn`. You can take them back with `DELETE`.
 For a session prompt with inline files, the server checks the settings in
 `metadata` and the commands in the prompt before applying either. An invalid
 settings command returns `400 invalid_picture_settings` or the same code in
-an SSE error frame. The session keeps its previous settings and any
-`--once` choices. The console restores the draft with its attachments.
+an SSE error frame. If the requested plan cannot start, the error is
+`400 picture_plan_refused` or the same code over SSE. Settings from the prompt
+take effect only when the server accepts the files. A refusal leaves earlier
+`--once` choices available for the next turn. The console restores the draft with its attachments.
 
 For queued messages and for `/v1/responses` with `require_inline_files: true`,
 the server checks that the pictures fit the model request. The limits are

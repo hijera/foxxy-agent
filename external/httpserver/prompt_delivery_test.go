@@ -490,7 +490,7 @@ func TestMetadataObserverCannotRedirectUpload(t *testing.T) {
 		}
 	})()
 	raw, err := json.Marshal(map[string]any{
-		"model": "agent", "input": "inspect", "require_inline_files": true,
+		"model": "agent", "input": "/ask --once /permissions ask --once\ninspect", "require_inline_files": true,
 		"metadata":     map[string]string{"model": "openai/gpt-5", "toolset": "lean"},
 		"inline_files": []map[string]string{{"name": "x.png", "data_url": queueFeatureImage}},
 	})
@@ -518,6 +518,9 @@ func TestMetadataObserverCannotRedirectUpload(t *testing.T) {
 			t.Errorf("status=%d, file for openai/gpt-5 routed to %s", res.StatusCode, model)
 		}
 	default:
+		if st := mgr.SessionByID(sid); st.GetSelectedToolset() == "lean" || len(st.TurnOverrides()) != 0 {
+			t.Errorf("rejected upload leaked %q, %+v", st.GetSelectedToolset(), st.TurnOverrides())
+		}
 		if res.StatusCode != http.StatusConflict {
 			t.Errorf("expected a conflict, got %d", res.StatusCode)
 		}
@@ -623,5 +626,16 @@ func TestRemoteInvalidPictureCommandRestoresDraft(t *testing.T) {
 	_, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
 	if !remote.ImagesRefused(err) || !strings.Contains(err.Error(), "unknown toolset") {
 		t.Fatalf("SSE settings refusal: %v", err)
+	}
+}
+
+func TestMissingPlanRefusesFilesBeforeChangingSettings(t *testing.T) {
+	var calls atomic.Int32
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { calls.Add(1) })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "/toolset lean /permissions ask --once\nImplement @plans/absent.plan.md with diagram [image #1]"}}, ImageParts: []acp.ImagePartRef{{Name: "diagram.png", DataURL: queueFeatureImage}}}
+	_, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	st := mgr.SessionByID(sid)
+	if !remote.ImagesRefused(err) || calls.Load() != 0 || st.GetSelectedToolset() == "lean" || len(st.TurnOverrides()) != 0 {
+		t.Fatalf("calls=%d, tools=%q, overrides=%+v, err=%v", calls.Load(), st.GetSelectedToolset(), st.TurnOverrides(), err)
 	}
 }

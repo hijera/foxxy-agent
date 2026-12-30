@@ -2184,7 +2184,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (HydrateSessionPlanMentions inlines the document) instead of turning
 	// into a run request, in an ask session and in an ask turn alike.
 	askMode := state.EffectiveMode() == string(ModeAsk)
-	planMentionRuns := !askMode && state.GetMode() != string(ModeAsk)
+	sessionMode := state.GetMode()
+	if upload != nil && upload.settings != nil {
+		askMode = upload.settings.mode == string(ModeAsk)
+		sessionMode = upload.settings.sessionMode
+	}
+	planMentionRuns := !askMode && sessionMode != string(ModeAsk)
 	var goalCmd GoalCommand
 	if operatorTurn {
 		goalCmd = goalCommandOf(params.Prompt)
@@ -2192,7 +2197,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 
 	if len(parts) > 0 && opts != nil && opts.RequirePictures {
 		cfg := m.activeCfg()
-		if model := state.EffectiveModelID(cfg); !cfg.ModelMultimodal(model) {
+		model := state.EffectiveModelID(cfg)
+		if upload.settings != nil {
+			model = upload.settings.model
+		}
+		if !cfg.ModelMultimodal(model) {
 			return nil, &FileModelError{Model: model}
 		}
 	}
@@ -2201,9 +2210,6 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// run a plan: running one switches the session's mode, which is the
 	// admins' to change. Its text goes to the model as an ordinary prompt.
 	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted {
-		if err := refuseAskModePlanRun(state, slug); err != nil {
-			return nil, err
-		}
 		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, upload)
 	}
 

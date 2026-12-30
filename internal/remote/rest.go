@@ -268,18 +268,18 @@ func (h *Handler) checkInlineFiles(ctx context.Context, parts []acp.ImagePartRef
 // ImagesRefused identifies an attachment request rejected before generation.
 func ImagesRefused(err error) bool {
 	var ae *apiError
-	if errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
+	if errors.Is(err, errPromptNotSent) || errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
 		return true
 	}
 	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "model_changed" || ae.code == "settings_changed" || ae.code == "invalid_picture_settings" ||
-		ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
+		ae.code == "picture_plan_refused" || ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
 }
 
 // ensureModels fetches the remote model catalog once. It doubles as the
 // connectivity and authentication probe.
 func (h *Handler) ensureModels(ctx context.Context) error {
 	h.mu.Lock()
-	loaded := len(h.models) > 0 && !h.catalogStale
+	loaded := len(h.models) > 0 && !h.catalogStale && !h.toolsetsStale
 	h.mu.Unlock()
 	if loaded {
 		return nil
@@ -351,6 +351,10 @@ func (h *Handler) loadCatalog(ctx context.Context) (bool, error) {
 		return current, nil
 	}
 	h.catalogStale = false
+	// A new model catalog must not inherit the previous server's presets.
+	// Retry transient failures on the next lookup. Older servers lack /info.
+	h.serverToolsets = nil
+	h.toolsetsStale = infoErr != nil && !isNotFound(infoErr)
 	if infoErr == nil {
 		h.serverToolsets = info.Toolsets
 	}

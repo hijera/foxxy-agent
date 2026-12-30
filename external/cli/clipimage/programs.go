@@ -77,15 +77,22 @@ func exitCode(err error) int {
 	return -1
 }
 
+// wl-paste cannot distinguish an empty clipboard from an unreachable
+// compositor on a failed --list-types. Only that failure permits X fallback.
+var errWaylandUnavailable = errors.New("cannot query Wayland clipboard")
+
 // readWayland asks wl-paste which types the clipboard offers and takes the
 // best picture, or the first picture file of a copied file list.
 func readWayland(ctx context.Context, run func(context.Context, string, ...string) ([]byte, error)) (Image, error) {
 	types, err := run(ctx, "wl-paste", "--list-types")
 	if err != nil {
-		if exitCode(err) == 1 {
-			return Image{}, ErrNoImage
+		if errors.Is(err, errOutputTooLarge) {
+			return Image{}, err
 		}
-		return Image{}, err
+		if exitCode(err) == 1 {
+			err = ErrNoImage
+		}
+		return Image{}, fmt.Errorf("%w: %w", errWaylandUnavailable, err)
 	}
 	if len(types) > maxListBytes {
 		return Image{}, errListTooLarge

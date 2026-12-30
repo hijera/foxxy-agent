@@ -19,6 +19,10 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
+// Only the new prompt can be safely restored after a failed reconciliation.
+// The previous request may already have reached the model.
+var errPromptNotSent = errors.New("prompt not sent")
+
 // responsesRequest is the POST /v1/responses body a remote turn sends.
 type responsesRequest struct {
 	Model              string                         `json:"model"`
@@ -119,7 +123,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}()
 	if pending.unconfirmed {
 		if err := h.reconcileDefaults(streamCtx, sid, &pending); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", errPromptNotSent, err)
 		}
 		h.mu.Lock()
 		pending.discardSuperseded(st)

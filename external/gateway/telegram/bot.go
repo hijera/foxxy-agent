@@ -380,7 +380,9 @@ func waitingFull(waiting []workerJob, album bool) bool {
 	}
 	sameKind := 0
 	for _, other := range waiting {
-		if (other.album != nil) == album {
+		// releaseAlbum replaces the pending batch with its items. A
+		// completed batch waiting behind an earlier one is still an album.
+		if (other.album != nil || len(other.items) != 0) == album {
 			sameKind++
 		}
 	}
@@ -947,7 +949,7 @@ func isCommand(msg *tgbotapi.Message, cmd string) bool {
 
 // Without entities accept a separate mention or a command suffix. Neither a
 // path segment nor the user part of an email is an address to the bot.
-var telegramMention = regexp.MustCompile(`(?i)(^|[\s([{,;:!?]|(?:^|\s)/[a-z0-9_]+)@([a-z0-9_]+)`)
+var telegramMention = regexp.MustCompile(`(?i)(^|[\s([{,;:!?]|^\s*/[a-z0-9_]+)@([a-z0-9_]+)`)
 
 // addressedText removes only the same mentions that authorize group delivery.
 // Telegram entities use UTF-16 offsets in the original, untrimmed caption.

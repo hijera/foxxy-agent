@@ -111,7 +111,26 @@ func TestPlanPicksTheDesktopsClipboard(t *testing.T) {
 	}
 }
 
-func TestReadAsksEverySourceUntilOneHasAPicture(t *testing.T) {
+func TestWaylandFormatsPreventStaleX11Paste(t *testing.T) {
+	for _, typ := range []string{"text/plain", "image/png"} {
+		e := env("linux", map[string]string{"DISPLAY": ":0", "WAYLAND_DISPLAY": "w"}, "wl-paste")
+		e.Run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if args[0] == "--list-types" {
+				return []byte(typ), nil
+			}
+			return []byte("damaged"), nil
+		}
+		e.X11 = func(context.Context, string) (Image, error) {
+			t.Errorf("queried X11 after Wayland advertised %s", typ)
+			return Image{}, ErrNoImage
+		}
+		if _, err := Read(t.Context(), e); err == nil || errors.Is(err, ErrNoImage) != (typ == "text/plain") {
+			t.Errorf("%s: %v", typ, err)
+		}
+	}
+}
+
+func TestUnavailableWaylandFallsBackToX11(t *testing.T) {
 	want := pngBytes(t, 3, 2)
 	e := env("linux", map[string]string{"DISPLAY": ":0", "WAYLAND_DISPLAY": "w"}, "wl-paste")
 	// wl-paste exits 1 for an empty clipboard and for a compositor it cannot

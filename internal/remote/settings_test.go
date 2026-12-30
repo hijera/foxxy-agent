@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,6 +299,7 @@ func TestInterruptedSSEReconcilesDefault(t *testing.T) {
 	for _, outcome := range []string{"http502", "interruptedSSE", "settingsRejectedInSSE"} {
 		t.Run(outcome, func(t *testing.T) {
 			attempts := make(chan responsesRequest, 2)
+			var failCheck atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == "PATCH" && r.URL.Path == "/foxxycode/sessions/"+sid:
@@ -305,6 +307,10 @@ func TestInterruptedSSEReconcilesDefault(t *testing.T) {
 				case r.URL.Path == "/foxxycode/info":
 					_, _ = w.Write([]byte(`{"requireInlineFiles":true,"toolsets":["lean","review"]}`))
 				case r.URL.Path == "/foxxycode/sessions/"+sid+"/messages":
+					if failCheck.Load() {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
 					// The server created the session but never installed the persistent
 					// toolset. A later client did not change it, nor is any override armed.
 					_, _ = w.Write([]byte(`{"settings":{"sessionId":"` + sid + `","mode":"agent","toolset":"default","version":1,"toolsetChoices":["lean","review","default"]}}`))
@@ -360,6 +366,15 @@ func TestInterruptedSSEReconcilesDefault(t *testing.T) {
 			if !strings.Contains(initial.Input, "/toolset lean") || !strings.Contains(initial.Input, "/plan --count=1") {
 				t.Fatalf("missing initial choices: %q", initial.Input)
 			}
+			failCheck.Store(true)
+			_, err = h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+				SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}},
+				ImageParts: []acp.ImagePartRef{{Name: "save.png", DataURL: "data:image/png;base64,QQ=="}},
+			}, &collectSender{}, nil)
+			if !ImagesRefused(err) || len(attempts) != 0 {
+				t.Fatalf("failed preflight: %v, unexpected POSTs: %d", err, len(attempts))
+			}
+			failCheck.Store(false)
 			if err = prompt("retry"); err != nil {
 				t.Fatal(err)
 			}
@@ -645,5 +660,36 @@ func testConfirmedPatchOrder(t *testing.T, field string) {
 	}
 	if snap.Version != 2 || snap.Toolset != "lean" || snap.Model != "lean" || snap.Reasoning != "high" {
 		t.Errorf("expected full server snapshot v2, got %+v", snap)
+	}
+}
+
+func TestEmptyPatchPreservesUnrelatedSettings(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	const sid = "sess_x"
+	h.mirrorSettings(sid, acp.SessionSettings{Version: 8, Model: "vision", Reasoning: "high", Toolset: "dev", PermissionMode: "ask", ToolsetChoices: []string{"dev", "default"},
+		Overrides: []acp.TurnOverride{{Setting: session.SettingReasoning, Value: "low", TurnsLeft: 2}}})
+	mode := "plan"
+	for _, turns := range []int{1, 0} {
+		snap, err := h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Mode: &mode, Turns: turns})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, _ := h.SessionSettings(sid)
+		for _, got := range []acp.SessionSettings{snap, after} {
+			if got.Version != 8 || got.Toolset != "dev" || len(got.ToolsetChoices) != 2 || got.Reasoning != "high" || got.PermissionMode != "ask" ||
+				len(got.Overrides) != 1+turns || got.Overrides[0].Value != "low" || (turns == 0 && got.Mode != mode) ||
+				(turns == 1 && (got.Mode == mode || got.Overrides[1].Value != mode)) {
+				t.Fatalf("204 for turns=%d: %+v", turns, got)
+			}
+		}
+		if len(h.takePendingSettings(h.session(sid)).pendingSettings) != 0 {
+			t.Fatal("confirmed PATCH would be replayed")
+		}
 	}
 }

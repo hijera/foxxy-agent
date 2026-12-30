@@ -340,3 +340,41 @@ func checkSettingsRefresh(t *testing.T, version uint64) {
 		t.Fatalf("late reconnect replaced live settings: %+v %v", got, err)
 	}
 }
+
+func TestFailedInfoDoesNotMixCatalogs(t *testing.T) {
+	var online atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"newmodel","default":true,"toolset":"newset"}]}`)
+			return
+		}
+		if online.Load() {
+			_, _ = fmt.Fprint(w, `{"toolsets":["newset"]}`)
+			return
+		}
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.serverToolsets = []string{"removed"}
+	h.invalidateCatalog()
+	if err = h.refreshModels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ := h.SessionSettings("fresh")
+	if snap.Model != "newmodel" || len(snap.ToolsetChoices) != 0 {
+		t.Fatalf("mixed catalog: %+v", snap)
+	}
+	online.Store(true)
+	if err = h.ensureModels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = h.SessionSettings("fresh")
+	if snap.Toolset != "newset" || len(snap.ToolsetChoices) == 0 || snap.ToolsetChoices[0] != "newset" {
+		t.Fatalf("catalog not refreshed: %+v", snap)
+	}
+}
