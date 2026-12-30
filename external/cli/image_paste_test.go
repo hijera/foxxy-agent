@@ -1412,3 +1412,94 @@ func TestSecondSelectionOwnsItsPrompt(t *testing.T) {
 		t.Fatalf("the second selection worked, but its prompt was not sent, editor=%q", a.editor.PendingText())
 	}
 }
+
+func TestLocalRefusalRestoresAttachmentDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		busy       bool
+	}{
+		{"invalidFlag", "/model stub/eyes --count=0 inspect ", false},
+		{"busyShell", "inspect ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := multimodalApp(t)
+			defer a.Close()
+			a.shellActive = tc.busy
+			a.editor.SetText(tc.text)
+			a.attachImage([]byte("picture"), "image/png", "example.png")
+			original := a.editor.PendingText()
+			a.editor.HandleInput([]byte("\r"))
+			if got := a.editor.PendingText(); got != original || len(a.imagePartsFor(got)) != 1 {
+				t.Errorf("rejected %q, draft %q, attached %d", original, got, len(a.imagePartsFor(got)))
+			}
+		})
+	}
+}
+
+func TestInvalidCommandKeepsIndependentFileWithText(t *testing.T) {
+	a := multimodalApp(t)
+	defer a.Close()
+	a.restoreTakenMessage("review", []acp.ImagePartRef{{Name: "invoice.pdf", DataURL: "data:application/pdf;base64,QQ=="}})
+	a.editor.SetText("/model stub/eyes --count=0 review")
+	a.editor.HandleInput([]byte("\r"))
+	if a.editor.PendingText() != "/model stub/eyes --count=0 review" || len(a.draftImages) != 1 || a.draftImages[0].Name != "invoice.pdf" {
+		t.Error("command refusal separated the independent file from its draft")
+	}
+}
+
+type busyModelBackend struct {
+	*orderedModelBackend
+	queuedTo chan string
+}
+
+func (b *busyModelBackend) HandleSessionPromptWithSender(_ context.Context, p acp.SessionPromptParams, _ acp.UpdateSender, _ *session.PromptRunOpts) (*acp.SessionPromptResult, error) {
+	b.sent <- b.model
+	return nil, remote.ErrSessionBusy
+}
+func (b *busyModelBackend) EnqueueFollowUpWithLocale(_ context.Context, _, _, _ string, _ session.QueueMode, images []acp.ImagePartRef, _ string) (session.QueuedMessage, bool, string, error) {
+	if len(images) == 1 {
+		b.queuedTo <- b.model
+	}
+	return session.QueuedMessage{}, true, "", nil
+}
+func TestBusyRetryPrecedesLaterSelection(t *testing.T) {
+	a := multimodalApp(t)
+	a.sessionID = "active"
+	a.remoteURL = "http://example.invalid"
+	a.tasksReading = true
+	a.config().Paths.Home = t.TempDir()
+	b := &busyModelBackend{
+		orderedModelBackend: &orderedModelBackend{
+			attachmentTabBackend: &attachmentTabBackend{&dropBackend{}},
+			sent:                 make(chan string, 1), model: "trusted",
+		},
+		queuedTo: make(chan string, 1),
+	}
+	a.mgr = b
+	defer a.Close()
+	defer a.stopSpinner()
+	a.attachImage([]byte("private"), "image/png", "private.png")
+	body := a.editor.PendingText()
+	a.editor.SetText("")
+	a.onSubmit(body)
+	a.onSubmit("/model later")
+	a.workers.Wait()
+	select {
+	case first := <-b.sent:
+		if first != "trusted" {
+			t.Fatal(first)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no initial submit")
+	}
+	applyNextQueueReply(t, a)
+	a.workers.Wait()
+	select {
+	case second := <-b.queuedTo:
+		if second != "trusted" {
+			t.Errorf("first request trusted, busy retry queued under %s", second)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no retry")
+	}
+}

@@ -165,7 +165,8 @@ func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedM
 	if len(images) == 0 {
 		return nil, note, nil
 	}
-	if err := SavePartsToAssets(images, dir); err != nil {
+	upload, err := StageAssets(images, dir)
+	if err != nil {
 		return nil, "", err
 	}
 	offset := 0
@@ -174,6 +175,7 @@ func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedM
 		row.pictures.Apply(images[offset:end])
 		offset = end
 	}
+	upload.commit()
 	return images, note, nil
 }
 

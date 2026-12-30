@@ -22,6 +22,11 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		u()
 		return
 	case turnDone:
+		defer func() {
+			if u.finishSend != nil {
+				u.finishSend()
+			}
+		}()
 		// The turn belongs to the session that started it; clear the running
 		// flag even when the UI has already switched sessions (/new, /resume),
 		// otherwise the editor would refuse prompts forever.
@@ -60,7 +65,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				fn()
 			}
 		}
-		refused := remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
+		refused := remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrSettingsChanged) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
 			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile)
 		if u.sessionID != a.sessionID {
 			r := a.otherReturns[u.sessionID]
@@ -91,8 +96,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				a.enqueuePromptParts(u.text, session.QueueModeAfterTurn, false, nil, u.menuAttempt)
 				return
 			}
+			if a.rejectImages(draft, independent, true) {
+				return
+			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0)
+			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend)
+			u.finishSend = nil
 			return
 		}
 		if u.woken && errors.Is(u.err, session.ErrSessionTurnBusy) {

@@ -262,12 +262,12 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 	if a.rejectImages(text, images, true) {
 		return
 	}
-	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt)
+	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil)
 }
 
 // enqueueResolved also accepts a turn refused with session_busy. Its
 // images have already been resolved, so the retry must not append them again.
-func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
+func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func()) {
 	body := strings.TrimSpace(text)
 	if body == "" && len(images) == 0 {
 		return
@@ -276,7 +276,9 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 	preferred := a.queuePreference
 	_, independent := submittedDraft(body, images)
 	a.holdPromptImages(body, independent, 1)
-	finishSend := a.beginImageSend(sessionID, images)
+	if finishSend == nil {
+		finishSend = a.beginImageSend(sessionID, images)
+	}
 	a.runQueueRequest(sessionID, func() queueResult {
 		defer finishSend()
 		if savePreference {

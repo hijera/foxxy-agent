@@ -40,6 +40,7 @@ func SavePartsToAssets(parts []llm.ImagePart, sessionDir string) error {
 // AssetUpload owns the originals and thumbnails written for a prompt until
 // its runner starts. Keep the identity of each file, not just its name.
 type AssetUpload struct {
+	route *pictureRoute
 	parts []llm.ImagePart
 	files map[string]os.FileInfo
 }

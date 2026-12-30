@@ -1446,15 +1446,13 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			defer upload.Discard()
 		}
 		if !profileChange.Empty() || len(inlineFiles) > 0 {
-			err := s.mgr.ApplySessionSettingsIfCurrent(sid, profileChange, profileRevision)
+			profileRevision, err = s.mgr.CommitPromptSettings(sid, profileChange, profileRevision)
 			if errors.Is(err, session.ErrSettingsChanged) {
-				// A newer choice wins. Never redirect an upload to a different
-				// model, even if both models accept pictures.
-				current := session.PromptModelID(effectiveYAMLModel(s.activeCfg(), st), st.TurnOverrides(), body.Input)
-				if len(inlineFiles) > 0 && current != effectiveModel {
-					s.queueError(w, http.StatusConflict, "model_changed", errors.New("model changed during upload; check the selection and retry"))
-					return
-				}
+				// Even a change unrelated to the model can prevent ask mode
+				// or a restricted toolset from being installed. Never run
+				// the prompt after a rejected metadata transaction.
+				writeErrorReply(w, err)
+				return
 			} else if err != nil {
 				http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 				return
@@ -1484,6 +1482,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			promptOpts.RequirePictures = body.RequireInlineFiles
 			promptOpts.PreparedPictures = prepared
 			promptOpts.Upload = upload
+			promptOpts.PictureRevision = &profileRevision
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}

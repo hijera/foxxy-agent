@@ -1138,3 +1138,24 @@ func TestUnaddressedTextDoesNotSplitAnAlbum(t *testing.T) {
 		t.Fatalf("expected one turn with both documents, prompts=%q images=%v", r.prompts, r.images)
 	}
 }
+
+func TestOverflowBoundsPendingAlbums(t *testing.T) {
+	b, _, f := mediaBot(t, true, nil)
+	b.albumWait = time.Minute
+	chat := &tgbotapi.Chat{ID: -100, Type: "group"}
+	from := &tgbotapi.User{ID: 9}
+	for i := 1; i <= 3*workerQueueCap; i++ {
+		b.dispatch(t.Context(), f.api, &tgbotapi.Message{From: from, Chat: chat, MessageID: i, MediaGroupID: fmt.Sprint(i), Photo: []tgbotapi.PhotoSize{{FileID: "file"}}})
+	}
+	b.mu.Lock()
+	if len(b.rejectedAlbums) > workerQueueCap {
+		t.Error("too many overflow IDs retained")
+	}
+	n, limit := len(b.albums), workerQueueCap+cap(b.noticeSlots)
+	b.mu.Unlock()
+	b.flushAlbumsBefore(&tgbotapi.Message{From: from, Chat: chat})
+	b.drain()
+	if n > limit {
+		t.Errorf("%d albums retained before flush for %d worker + %d overflow slots", n, workerQueueCap, cap(b.noticeSlots))
+	}
+}

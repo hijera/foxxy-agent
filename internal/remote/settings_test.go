@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -577,5 +578,56 @@ func TestFirstSnapshotKeepsRefusedDefaultsVisible(t *testing.T) {
 	}
 	if got := session.FormatSettingsCommands(h.takePendingSettings(st).pendingSettings); got != "" {
 		t.Fatalf("retry would override newer selection: %q", got)
+	}
+}
+
+func TestConfirmedPatchesFollowServerVersion(t *testing.T) {
+	first, resume := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PATCH" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-first:
+			_, _ = io.WriteString(w, `{"settings":{"toolset":"narrow","version":1}}`)
+		default:
+			close(first)
+			select {
+			case <-resume:
+				_, _ = io.WriteString(w, `{"settings":{"toolset":"lean","version":2}}`)
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	defer srv.Close()
+	h, err := NewHandler(Options{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	write := func(v string) error {
+		_, err := h.ApplySessionSettings(t.Context(), "sess_x", session.SettingsChange{Toolset: &v})
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- write("lean") }()
+	select {
+	case <-first:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("no PATCH")
+	}
+	last := write("narrow")
+	close(resume)
+	if prev := <-done; prev != nil || last != nil {
+		t.Fatalf("requests %v %v", prev, last)
+	}
+	snap, err := h.SessionSettings("sess_x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Version != 2 || snap.Toolset != "lean" {
+		t.Errorf("server lean v2, client %s v%d", snap.Toolset, snap.Version)
 	}
 }

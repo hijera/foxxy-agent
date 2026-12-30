@@ -71,6 +71,7 @@ type SessionState interface {
 	PendingPlanContext() string
 	ClearPendingPlanContext()
 	TakePendingImageParts() []llm.ImagePart
+	ReleasePictureRoute()
 	GetPermissionMode() string
 	// The settings the running turn works with (session/settings_state.go):
 	// its own when a --once / --count override, a skill or the model's
@@ -1661,6 +1662,9 @@ func (a *Agent) runReActLoop(
 				noteProgress(now)
 			}
 		})
+		if streamErr == nil {
+			a.state.ReleasePictureRoute()
+		}
 		// fork(cut-keeps-complete-calls): a stream cut mid-answer may still have
 		// delivered whole tool calls - arguments that parse. Those are the step
 		// the model finished asking for: below, they run like a delivered tool

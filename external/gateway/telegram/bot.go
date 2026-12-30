@@ -68,12 +68,13 @@ type Bot struct {
 	// api.telegram.org. Tests set it to point the bot at a local stand-in.
 	apiBase string
 
-	mu          sync.Mutex
-	waiting     map[string][]workerJob    // first-item order while collecting albums
-	workers     map[string]chan workerJob // session key → sequential job queue
-	albums      map[string]*pendingAlbum  // chat, sender and media group → items still arriving
-	mediaSlots  chan struct{}
-	noticeSlots chan struct{}
+	mu             sync.Mutex
+	waiting        map[string][]workerJob    // first-item order while collecting albums
+	workers        map[string]chan workerJob // session key → sequential job queue
+	albums         map[string]*pendingAlbum  // chat, sender and media group → items still arriving
+	mediaSlots     chan struct{}
+	noticeSlots    chan struct{}
+	rejectedAlbums map[string]time.Time // suppress late pieces without retaining messages or timers
 
 	draftSeq atomic.Int64 // monotonic source of non-zero rich-message draft IDs
 
@@ -347,7 +348,7 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 	defer b.mu.Unlock()
 	job := workerJob{bot: bot, msg: msg, key: key}
 	if msg.MediaGroupID != "" {
-		album, first := b.collectAlbum(msg)
+		album, first := b.collectAlbum(key, msg)
 		if !first {
 			return
 		}
@@ -363,22 +364,27 @@ func (b *Bot) dispatch(ctx context.Context, bot *tgbotapi.BotAPI, msg *tgbotapi.
 	// Bound unfinished albums separately. Even a burst of albums from
 	// different senders must leave room for confirmed messages.
 	waiting := b.waiting[key]
-	if len(waiting) >= workerQueueCap {
-		sameKind := 0
-		for _, other := range waiting {
-			if (other.album == nil) == (job.album == nil) {
-				sameKind++
-			}
-		}
-		if sameKind >= workerQueueCap || len(waiting) >= 2*workerQueueCap {
-			b.notifyOverflow(ctx, job)
-			return
-		}
+	if waitingFull(waiting, job.album != nil) {
+		b.notifyOverflow(ctx, job)
+		return
 	}
 	b.waiting[key] = append(b.waiting[key], job)
 	if a := job.album; a != nil {
 		a.onReady = func() { b.releaseAlbum(ctx, key, a) }
 	}
+}
+
+func waitingFull(waiting []workerJob, album bool) bool {
+	if len(waiting) < workerQueueCap {
+		return false
+	}
+	sameKind := 0
+	for _, other := range waiting {
+		if (other.album != nil) == album {
+			sameKind++
+		}
+	}
+	return sameKind >= workerQueueCap
 }
 
 // releaseAlbum runs under b.mu. A completed album addressed elsewhere

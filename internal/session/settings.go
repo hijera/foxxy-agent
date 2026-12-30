@@ -238,8 +238,15 @@ var ErrSettingsChanged = errors.New("session settings changed during prompt prep
 // ApplySessionSettingsIfCurrent commits metadata only if the settings used
 // to validate this prompt still hold. Even an empty change checks the revision.
 func (m *Manager) ApplySessionSettingsIfCurrent(sessionID string, ch SettingsChange, revision uint64) error {
-	_, _, err := m.commitSessionSettings(sessionID, ch, &revision)
+	_, err := m.CommitPromptSettings(sessionID, ch, revision)
 	return err
+}
+
+// CommitPromptSettings returns the revision immediately after writing metadata,
+// before a subscriber can change the destination of an in-flight upload.
+func (m *Manager) CommitPromptSettings(sessionID string, ch SettingsChange, revision uint64) (uint64, error) {
+	_, _, err := m.commitSessionSettings(sessionID, ch, &revision)
+	return revision, err
 }
 
 func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
@@ -276,6 +283,9 @@ func (m *Manager) commitSessionSettings(sessionID string, ch SettingsChange, rev
 		return acp.SessionSettings{}, "", err
 	}
 	notice, modeChanged := m.writeSettings(st, ch, values)
+	if revision != nil {
+		*revision = st.SettingsRevision()
+	}
 	st.settingsWriteMu.Unlock()
 	return m.publishSettingsChange(sessionID, st, ch, notice, modeChanged), notice, nil
 }
@@ -321,12 +331,15 @@ func noteSettingsChange(st *State, ch SettingsChange, notice string) string {
 // and returns them normalised, keyed by setting. The reasoning level is
 // checked against the model the change leaves the session (or the turns) on.
 func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[string]string, error) {
+	return m.validateSettingsForModel(st, ch, "")
+}
+
+func (m *Manager) validateSettingsForModel(st *State, ch SettingsChange, model string) (map[string]string, error) {
 	cfg := m.activeCfg()
 	out := make(map[string]string, 4)
 	if ch.Turns < 0 || ch.Turns > MaxOverrideTurns {
 		return nil, fmt.Errorf("--count must be between 1 and %d", MaxOverrideTurns)
 	}
-	model := ""
 	if ch.Model != nil {
 		v := strings.TrimSpace(*ch.Model)
 		switch {
@@ -703,7 +716,7 @@ func splitPromptSettings(prompt []acp.ContentBlock, source string, sessionOnly, 
 // admitPictureSettings checks the actual destination after the upload, even
 // when HTTP has already fitted the bytes. A concurrent PATCH cannot slip
 // between validation, writing the commands and taking the armed overrides.
-func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, required bool) (bool, error) {
+func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, opts *PromptRunOpts, upload *AssetUpload) (bool, error) {
 	type update struct {
 		values      map[string]string
 		notice      string
@@ -711,20 +724,32 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 	}
 	updates := make([]update, len(changes))
 	st.settingsWriteMu.Lock()
+	if opts != nil && opts.PictureRevision != nil && *opts.PictureRevision != st.SettingsRevision() {
+		st.settingsWriteMu.Unlock()
+		return false, ErrSettingsChanged
+	}
 	cfg := m.activeCfg()
 	model := PromptModelID(st.SessionModelID(cfg), st.TurnOverrides(), "")
+	// A temporary reasoning choice follows the final turn model even
+	// when its command precedes the model command in the same prompt.
+	for _, ch := range changes {
+		if ch.Model != nil {
+			model = ResolveModelID(cfg, *ch.Model)
+		}
+	}
 	for i, ch := range changes {
-		values, err := m.validateSettingsChange(st, ch)
+		target := ""
+		if ch.Turns > 0 {
+			target = model
+		}
+		values, err := m.validateSettingsForModel(st, ch, target)
 		if err != nil {
 			st.settingsWriteMu.Unlock()
 			return false, err
 		}
 		updates[i].values = values
-		if ch.Model != nil {
-			model = ResolveModelID(cfg, values[SettingModel])
-		}
 	}
-	if required && !cfg.ModelMultimodal(model) {
+	if opts != nil && opts.RequirePictures && !cfg.ModelMultimodal(model) {
 		st.settingsWriteMu.Unlock()
 		return false, &FileModelError{Model: model}
 	}
@@ -732,7 +757,7 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 		u := &updates[i]
 		u.notice, u.modeChanged = m.writeSettings(st, ch, u.values)
 	}
-	st.BeginOperatorTurnSettings()
+	upload.route = st.preparePictureTurn(model)
 	st.settingsWriteMu.Unlock()
 	// Observers may issue their own settings or queue requests.
 	for i, ch := range changes {

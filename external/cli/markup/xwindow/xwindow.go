@@ -13,6 +13,7 @@ import (
 
 	"github.com/hijera/foxxycode-agent/external/cli/internal/xdisplay"
 	"github.com/jezek/xgb"
+	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/xproto"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/markup"
@@ -78,6 +79,55 @@ type window struct {
 	buf    []byte
 }
 
+// The X screen spans all outputs. RandR 1.5 reports logical monitors
+// in root coordinates, including layouts with vertically stacked outputs.
+func pointerMonitor(c *xutil.Conn) image.Rectangle {
+	s := c.Screen
+	root := image.Rect(0, 0, int(s.WidthInPixels), int(s.HeightInPixels))
+	if err := randr.Init(c.Conn); err != nil {
+		return root
+	}
+	v, err := randr.QueryVersion(c.Conn, 1, 5).Reply()
+	if err != nil || v == nil || v.MajorVersion < 1 || (v.MajorVersion == 1 && v.MinorVersion < 5) {
+		return root
+	}
+	reply, err := randr.GetMonitors(c.Conn, s.Root, true).Reply()
+	if err != nil || reply == nil || len(reply.Monitors) == 0 {
+		return root
+	}
+	pointer := image.Pt(-1, -1)
+	if p, err := xproto.QueryPointer(c.Conn, s.Root).Reply(); err == nil && p != nil && p.SameScreen {
+		pointer = image.Pt(int(p.RootX), int(p.RootY))
+	}
+	return monitorAt(root, pointer, reply.Monitors)
+}
+
+func monitorAt(root image.Rectangle, pointer image.Point, monitors []randr.MonitorInfo) image.Rectangle {
+	var fallback image.Rectangle
+	for _, m := range monitors {
+		at := image.Pt(int(m.X), int(m.Y))
+		rect := image.Rectangle{Min: at, Max: at.Add(image.Pt(int(m.Width), int(m.Height)))}.Intersect(root)
+		if rect.Empty() {
+			continue
+		}
+		if pointer.In(rect) {
+			return rect
+		}
+		if fallback.Empty() || m.Primary {
+			fallback = rect
+		}
+	}
+	if fallback.Empty() {
+		return root
+	}
+	return fallback
+}
+
+func windowGeometry(area image.Rectangle, img image.Point, scale float64) (image.Point, image.Point) {
+	size := markup.PreferredSize(img, area.Size(), scale)
+	return area.Min.Add(area.Size().Sub(size).Div(2)), size
+}
+
 func newWindow(c *xutil.Conn, img image.Image) (*window, error) {
 	s := c.Screen
 	if !trueColor24(c) {
@@ -94,8 +144,7 @@ func newWindow(c *xutil.Conn, img image.Image) (*window, error) {
 	}
 	scale := c.DPIScale()
 	ed := markup.NewEditor(img, scale)
-	screen := image.Pt(int(s.WidthInPixels), int(s.HeightInPixels))
-	size := markup.PreferredSize(ed.Document().Size(), screen, scale)
+	at, size := windowGeometry(pointerMonitor(c), ed.Document().Size(), scale)
 	ed.Resize(size)
 
 	id, err := xproto.NewWindowId(c.Conn)
@@ -104,7 +153,7 @@ func newWindow(c *xutil.Conn, img image.Image) (*window, error) {
 	}
 	mask := uint32(xproto.EventMaskExposure | xproto.EventMaskKeyPress | xproto.EventMaskButtonPress |
 		xproto.EventMaskButtonRelease | xproto.EventMaskPointerMotion | xproto.EventMaskStructureNotify)
-	x, y := (screen.X-size.X)/2, (screen.Y-size.Y)/2
+	x, y := at.X, at.Y
 	if err := xproto.CreateWindowChecked(c.Conn, s.RootDepth, id, s.Root, int16(max(x, 0)), int16(max(y, 0)),
 		uint16(size.X), uint16(size.Y), 0, xproto.WindowClassInputOutput, s.RootVisual,
 		xproto.CwBackPixel|xproto.CwEventMask, []uint32{0x1f1f22, mask}).Check(); err != nil {

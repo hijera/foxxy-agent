@@ -1491,6 +1491,8 @@ type PromptRunOpts struct {
 	PreparedPictures *PreparedPictures
 	// Upload holds originals staged by HTTP under the composer's turn lock.
 	Upload *AssetUpload
+	// PictureRevision binds HTTP uploads to the accepted profile settings.
+	PictureRevision *uint64
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
@@ -2088,7 +2090,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if operatorTurn {
 		var active bool
 		if len(parts) != 0 {
-			active, err = m.admitPictureSettings(params.SessionID, state, turnSettings, opts != nil && opts.RequirePictures)
+			active, err = m.admitPictureSettings(params.SessionID, state, turnSettings, opts, upload)
 			if err != nil {
 				return nil, err
 			}
@@ -2233,9 +2235,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 
+	if err := m.commitUpload(state, upload, false); err != nil {
+		return nil, err
+	}
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
-	upload.commit()
 	MarkTurnRan(turnCtx)
 	// Publish only to the runner for this prompt, after preparation and
 	// early command returns. runSupervisedTurn clears unused files.

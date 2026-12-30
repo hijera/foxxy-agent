@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jezek/xgb/randr"
 	"github.com/jezek/xgb/xproto"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/markup"
@@ -197,5 +198,23 @@ func TestMarkupDestroyNotify(t *testing.T) {
 	}
 	if result, _ := w.handle(xproto.DestroyNotifyEvent{Event: 17, Window: 17}); result != markup.Cancel {
 		t.Fatalf("window destroyed, expected cancel, continue=%t", result == markup.Continue)
+	}
+}
+
+func TestWindowUsesMonitorContainingPointer(t *testing.T) {
+	root := image.Rect(0, 0, 3840, 1080)
+	monitors := []randr.MonitorInfo{
+		{Width: 1920, Height: 1080}, {X: 1920, Width: 1920, Height: 1080, Primary: true},
+	}
+	for _, tc := range []struct{ x, left int }{{300, 0}, {1920, 1920}, {3600, 1920}, {-1, 1920}} {
+		area := monitorAt(root, image.Pt(tc.x, 100), monitors)
+		at, size := windowGeometry(area, image.Pt(3000, 650), 1)
+		want := image.Rect(tc.left, 0, tc.left+1920, 1080)
+		if area != want || !(image.Rectangle{Min: at, Max: at.Add(size)}).In(want) {
+			t.Errorf("pointer x=%d: area %v window %v + %v, want inside %v", tc.x, area, at, size, want)
+		}
+	}
+	if got := monitorAt(root, image.Point{}, nil); got != root {
+		t.Errorf("no monitors: got %v, want screen %v", got, root)
 	}
 }

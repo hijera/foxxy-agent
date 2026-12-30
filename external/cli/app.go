@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/tools/shell"
@@ -42,7 +44,8 @@ type turnDone struct {
 	row  tui.Component
 	// images are that prompt's attachments, taken back with its text on the
 	// same refusal (queue.go).
-	images []acp.ImagePartRef
+	images     []acp.ImagePartRef
+	finishSend func() // transferred to the queue on session_busy
 	// menuAttempt is zero for a typed prompt. A menu prompt may be retried
 	// once if the turn it tried to join has already ended.
 	menuAttempt int
@@ -188,7 +191,7 @@ type App struct {
 	// told about (background.go), so a held wake is announced once.
 	wakesHeld  map[string]bool
 	reasoning  string
-	imageSends map[string]*sync.WaitGroup // attachment requests preceding the next selection
+	imageSends map[string]*imageBatch // attachment requests preceding the next selection
 
 	// Provider usage on the status bar (usage.go): the reset timer, the
 	// notices already shown, the follow-up armed after a passed reset, and
@@ -989,6 +992,7 @@ func (a *App) submitPrompt(text string) {
 		return
 	}
 	if a.shellActive {
+		a.restoreDraft(text)
 		a.appendStatus(roleWarning, "A local command is running (escape to stop it)")
 		return
 	}
@@ -1029,6 +1033,42 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
 }
 
+// A busy response hands the send back to the UI for queueing. Schedule
+// the next selection when the last send finishes, without keeping a worker
+// blocked on an action only the UI can take.
+type imageBatch struct {
+	mu      sync.Mutex
+	pending int
+	next    func()
+}
+
+func (b *imageBatch) finish() {
+	b.mu.Lock()
+	b.pending--
+	var next func()
+	if b.pending == 0 {
+		next, b.next = b.next, nil
+	}
+	b.mu.Unlock()
+	if next != nil {
+		next()
+	}
+}
+
+// Only one selection can claim a batch. It detaches it on the UI loop.
+func (b *imageBatch) after(next func()) {
+	if b != nil {
+		b.mu.Lock()
+		if b.pending > 0 {
+			b.next = next
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+	}
+	next()
+}
+
 // beginImageSend registers an attachment request on the UI loop. A later
 // selection waits until the backend has routed the request. Detach
 // the group at each selection so no later submission joins an earlier wait.
@@ -1037,14 +1077,16 @@ func (a *App) beginImageSend(id string, files []acp.ImagePartRef) func() {
 		return func() {}
 	}
 	if a.imageSends == nil {
-		a.imageSends = make(map[string]*sync.WaitGroup)
+		a.imageSends = make(map[string]*imageBatch)
 	}
 	if a.imageSends[id] == nil {
-		a.imageSends[id] = new(sync.WaitGroup)
+		a.imageSends[id] = new(imageBatch)
 	}
 	group := a.imageSends[id]
-	group.Add(1)
-	return group.Done
+	group.mu.Lock()
+	group.pending++
+	group.mu.Unlock()
+	return group.finish
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it
@@ -1072,16 +1114,21 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		defer finishSend()
 		updates := &sender{app: a, onResponse: finishSend}
 		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, updates, opts)
 		if res != nil {
 			result.stop = string(res.StopReason)
 		}
 		result.err = err
+		if len(result.images) > 0 && errors.Is(err, remote.ErrSessionBusy) {
+			result.finishSend = finishSend
+		} else {
+			finishSend()
+		}
 		select {
 		case a.updatesCh <- updateMsg{sessionID: sessionID, update: result}:
 		case <-a.closed:
+			finishSend()
 		}
 		if done != nil {
 			done <- err
@@ -1281,11 +1328,13 @@ func (a *App) currentReasoning() string {
 // there at once, else the one adopted from the server. Nil while there is no
 // preset to pick.
 func (a *App) toolsetOption() *acp.ConfigOption {
-	if st := a.mgr.SessionByID(a.sessionID); st != nil {
-		if opt, ok := session.ToolsetOption(a.config(), st); ok {
-			return &opt
+	if a.mgr != nil {
+		if st := a.mgr.SessionByID(a.sessionID); st != nil {
+			if opt, ok := session.ToolsetOption(a.config(), st); ok {
+				return &opt
+			}
+			return nil
 		}
-		return nil
 	}
 	for i := range a.configOpts {
 		if a.configOpts[i].ID == "toolset" {

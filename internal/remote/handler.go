@@ -89,8 +89,9 @@ type Handler struct {
 type sessionState struct {
 	// PATCHes for an uncreated session have no server version. Order
 	// their fallback writes independently for each settings field.
-	writeSeq  uint64
-	lastWrite [len(settingNames)]uint64
+	writeSeq      uint64
+	lastWrite     [len(settingNames)]uint64
+	lastConfirmed [len(settingNames)]bool
 	// createOrigin is the origin the server is asked to record when the first
 	// prompt creates this session (X-FoxxyCode-Session-Origin); empty for a
 	// session that exists on the server already.
@@ -543,7 +544,7 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		}
 		h.mu.Lock()
 		ch := session.SettingsChange{Model: &params.Value}
-		if st.recordWrite(seq, ch)[session.SettingModel] {
+		if st.recordWrite(seq, ch, 0)[session.SettingModel] {
 			h.mu.Unlock()
 			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
 		}
@@ -604,7 +605,7 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		}
 		h.mu.Lock()
 		ch := session.SettingsChange{Reasoning: &value}
-		if st.recordWrite(seq, ch)[session.SettingReasoning] {
+		if st.recordWrite(seq, ch, 0)[session.SettingReasoning] {
 			h.mu.Unlock()
 			return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
 		}

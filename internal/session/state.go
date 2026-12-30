@@ -1152,6 +1152,9 @@ func (s *State) SetSelectedToolset(name string) {
 // with: the running turn's own (--once, --count=N), else the session's pick;
 // "" when neither picked one, which follows the model (config.ResolveToolset).
 func (s *State) EffectiveToolset() string {
+	if r := s.pictureRoute(); r != nil {
+		return r.toolset
+	}
 	if turn := s.TurnSetting(SettingToolset); turn != "" {
 		return turn
 	}
@@ -1206,6 +1209,9 @@ func (s *State) ContextWindow(cfg *config.Config) (tokens int, source string) {
 
 // EffectiveModelID returns the model id used for LLM calls for this session.
 func (s *State) EffectiveModelID(cfg *config.Config) string {
+	if r := s.pictureRoute(); r != nil {
+		return r.model
+	}
 	// The running turn's own model wins while the configuration still knows it.
 	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindModelEntry(turn) != nil {
 		return turn

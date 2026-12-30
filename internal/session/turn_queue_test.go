@@ -735,3 +735,27 @@ func TestQueueReasoningValidatedUnderSettingsLock(t *testing.T) {
 		t.Fatal("failed validation left a message or consumed a slot")
 	}
 }
+
+func TestPictureRouteReservesOnlyTheOriginalChoice(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	st.ArmTurnOverride(SettingToolset, "lean", 1)
+	st.preparePictureTurn("stub/vision")
+	if got := st.TurnOverrides(); len(got) != 1 || !got[0].Active || got[0].TurnsLeft != 0 {
+		t.Fatalf("reservation counted twice: %+v", got)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Active || got[0].TurnsLeft != 1 {
+		t.Fatalf("refusal spent an override: %+v", got)
+	}
+	u := &AssetUpload{route: st.preparePictureTurn("stub/vision")}
+	st.ArmTurnOverride(SettingToolset, "lean", 1)
+	if err := m.commitUpload(st, u, false); err != nil {
+		t.Fatal(err)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Active || got[0].TurnsLeft != 1 || got[0].Value != "lean" {
+		t.Fatalf("commit spent a newer --once: %+v", got)
+	}
+}

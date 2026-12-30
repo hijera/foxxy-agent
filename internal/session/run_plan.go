@@ -113,9 +113,11 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 	if err != nil {
 		return nil, err
 	}
+	if err := m.commitUpload(state, upload, true); err != nil {
+		return nil, err
+	}
 	MarkTurnRan(ctx)
 	if upload != nil {
-		upload.commit()
 		state.SetPendingImageParts(upload.parts)
 	}
 	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{}, "")

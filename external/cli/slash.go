@@ -33,7 +33,7 @@ func (a *App) dispatchSlash(text string) bool {
 		}
 		return true
 	}
-	if a.dispatchSettings(trimmed, fields) {
+	if a.dispatchSettings(text, fields) {
 		return true
 	}
 	switch cmd {
@@ -85,7 +85,8 @@ func (a *App) dispatchSlash(text string) bool {
 // /permissions opens its picker. Commands followed by a message are not
 // taken here: the prompt goes to the agent, whose manager takes them before
 // the turn that message starts, so both halves land in the same turn.
-func (a *App) dispatchSettings(trimmed string, fields []string) bool {
+func (a *App) dispatchSettings(text string, fields []string) bool {
+	trimmed := strings.TrimSpace(text)
 	cmd, ok := session.LookupSettingsCommand(fields[0])
 	if !ok {
 		return false
@@ -113,6 +114,7 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 	}
 	line, err := session.ParseSettingsCommands(trimmed)
 	if err != nil {
+		a.restoreDraft(text)
 		a.appendStatus(roleWarning, err.Error())
 		return true
 	}
@@ -127,6 +129,7 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 		return false
 	}
 	if a.busyWithLocalShell() {
+		a.restoreDraft(text)
 		return true
 	}
 	// Bare session-scoped commands (e.g. "/model <id>") are remembered
@@ -193,22 +196,25 @@ func (a *App) orderWrite(id string, permissions bool, apply func() bool) {
 		} else {
 			delete(a.imageSends, id)
 		}
-		a.workers.Go(func() {
-			defer close(write.done)
-			if prev != nil {
-				<-prev.done
-			}
-			if sends != nil {
-				sends.Wait()
-			}
-			success := apply()
-			a.postUI(func() {
-				if tail[id] == write {
-					delete(tail, id)
+		sends.after(func() {
+			a.workers.Go(func() {
+				defer close(write.done)
+				if prev != nil {
+					select {
+					case <-prev.done:
+					case <-a.closed:
+						return
+					}
 				}
-				for _, resume := range write.waiting {
-					resume(success)
-				}
+				success := apply()
+				a.postUI(func() {
+					if tail[id] == write {
+						delete(tail, id)
+					}
+					for _, resume := range write.waiting {
+						resume(success)
+					}
+				})
 			})
 		})
 	}

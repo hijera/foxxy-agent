@@ -34,6 +34,11 @@ type errorReply struct {
 func replyForError(err error) errorReply {
 	e := map[string]any{"message": err.Error()}
 	reply := errorReply{status: http.StatusInternalServerError, body: map[string]any{"error": e}}
+	if errors.Is(err, session.ErrSettingsChanged) {
+		reply.status = http.StatusConflict
+		e["code"] = "settings_changed"
+		return reply
+	}
 	if errors.Is(err, session.ErrModelRefusesFiles) {
 		reply.status = http.StatusBadRequest
 		e["code"] = "model_not_multimodal"

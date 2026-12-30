@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
@@ -394,5 +395,170 @@ func TestPreparedFileRefusalPreservesSettings(t *testing.T) {
 	path := filepath.Join(session.AssetsPath(st.GetPersistedSessionDir()), "test.png")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("rejected file was not discarded: %v", err)
+	}
+}
+
+func TestLateFileRefusalPreservesTemporaryChoice(t *testing.T) {
+	var count atomic.Int32
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { count.Add(1) })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	temporary := "narrow"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Toolset: &temporary, Turns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var switched atomic.Bool
+	defer mgr.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		if len(st.TurnOverrides()) == 0 || !st.TurnOverrides()[0].Active || !switched.CompareAndSwap(false, true) {
+			return
+		}
+		model := "openai/gpt-4o"
+		if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Model: &model}); err != nil {
+			t.Error(err)
+		}
+	})()
+	p.Prompt[0].Text = "inspect"
+	p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}
+	_, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, &session.PromptRunOpts{RequirePictures: true})
+	if !errors.Is(err, session.ErrModelRefusesFiles) || !switched.Load() || count.Load() != 1 {
+		t.Fatalf("fixture %v, switched %t, calls %d", err, switched.Load(), count.Load())
+	}
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].TurnsLeft != 1 {
+		t.Errorf("refusal %v, runner calls after prepare %d, --once remaining %+v", err, count.Load()-1, got)
+	}
+}
+
+func TestAttachmentReasoningUsesNewModel(t *testing.T) {
+	var count atomic.Int32
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) { count.Add(1) })
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	model := "openai/gpt-4o"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Model: &model}); err != nil {
+		t.Fatal(err)
+	}
+	p.Prompt[0].Text = "/model openai/gpt-5 /reasoning high --once inspect"
+	p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}
+	_, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, &session.PromptRunOpts{RequirePictures: true})
+	if err != nil || count.Load() != 2 {
+		t.Errorf("valid reasoning for gpt-5 failed: %v, runs after prepare %d", err, count.Load()-1)
+	}
+}
+
+func TestMetadataObserverCannotRedirectUpload(t *testing.T) {
+	got := make(chan string, 2)
+	var backend *session.Manager
+	ts, mgr, _, sid := newPromptDeliveryServer(t, func(st *session.State) {
+		if len(st.TakePendingImageParts()) != 0 {
+			got <- st.EffectiveModelID(backend.Cfg())
+		}
+	})
+	backend = mgr
+	mgr.Cfg().Models[1].Multimodal = true
+	var switched atomic.Bool
+	defer mgr.AddSessionSettingsObserver(func(u acp.SessionSettingsUpdate) {
+		st := mgr.SessionByID(sid)
+		if st == nil || st.GetSelectedToolset() != "lean" || !switched.CompareAndSwap(false, true) {
+			return
+		}
+		model := "openai/gpt-4o"
+		if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Model: &model}); err != nil {
+			t.Error(err)
+		}
+	})()
+	raw, err := json.Marshal(map[string]any{
+		"model": "agent", "input": "inspect", "require_inline_files": true,
+		"metadata":     map[string]string{"model": "openai/gpt-5", "toolset": "lean"},
+		"inline_files": []map[string]string{{"name": "x.png", "data_url": queueFeatureImage}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", sid)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	_, _ = io.Copy(io.Discard, res.Body)
+	if !switched.Load() {
+		t.Fatal("fixture did not switch")
+	}
+	select {
+	case model := <-got:
+		if model != "openai/gpt-5" {
+			t.Errorf("status=%d, file for openai/gpt-5 routed to %s", res.StatusCode, model)
+		}
+	default:
+		if res.StatusCode != http.StatusConflict {
+			t.Errorf("expected a conflict, got %d", res.StatusCode)
+		}
+	}
+}
+
+func TestUploadConflictOnUnrelatedReasoningChange(t *testing.T) {
+	_, mgr, h, sid := newPromptDeliveryServer(t, func(*session.State) {})
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(sid)
+	revision := st.SettingsRevision()
+	change, err := profileSettingsChange(mgr, st, "ask", []byte(`{"toolset":"lean"}`))
+	if err != nil || change.Mode == nil || change.Toolset == nil {
+		t.Fatalf("profile change %+v, %v", change, err)
+	}
+	high := "high"
+	if _, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Reasoning: &high}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = mgr.CommitPromptSettings(sid, change, revision)
+	if !errors.Is(err, session.ErrSettingsChanged) || replyForError(err).status != http.StatusConflict {
+		t.Fatalf("stale ask profile must be rejected, got %v", err)
+	}
+}
+
+func TestPictureRouteHeldThroughFirstRequest(t *testing.T) {
+	var mgr *session.Manager
+	var checked atomic.Bool
+	_, manager, h, sid := newPromptDeliveryServer(t, func(st *session.State) {
+		if len(st.TakePendingImageParts()) == 0 {
+			return
+		}
+		later, mode, toolset := "openai/gpt-4o", "agent", "narrow"
+		change := session.SettingsChange{Model: &later, Mode: &mode, Toolset: &toolset}
+		if _, err := mgr.ApplySessionSettings(t.Context(), st.GetID(), change); err != nil {
+			t.Error(err)
+			return
+		}
+		if st.EffectiveModelID(mgr.Cfg()) != "openai/gpt-5" || st.EffectiveMode() != "ask" || st.EffectiveToolset() != "lean" {
+			t.Error("later selection redirected the pending file")
+		}
+		st.ReleasePictureRoute()
+		if st.EffectiveModelID(mgr.Cfg()) != later || st.EffectiveMode() != mode || st.EffectiveToolset() != toolset {
+			t.Error("later selection lost after first response")
+		}
+		checked.Store(true)
+	})
+	mgr = manager
+	p := acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "prepare"}}}
+	if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p.Prompt[0].Text = "/ask /toolset lean inspect"
+	p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: queueFeatureImage}}
+	_, err := mgr.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, &session.PromptRunOpts{RequirePictures: true})
+	if err != nil || !checked.Load() {
+		t.Fatalf("file turn did not reach provider boundary: %v", err)
 	}
 }

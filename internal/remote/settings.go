@@ -154,7 +154,7 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	// A reply includes the entire snapshot. A newer write may have
 	// completed while this request was in flight, even if one of the
 	// PATCHes raced the creation of the session and returned 404.
-	superseded := st.recordWrite(seq, ch)
+	superseded := st.recordWrite(seq, ch, out.Settings.Version)
 	if len(superseded) > 0 {
 		remaining := withoutPending([]session.SettingsChange{ch}, superseded, false)
 		if len(remaining) == 0 {
@@ -205,18 +205,21 @@ func (h *Handler) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return out.Settings, nil
 }
 
-// recordWrite orders both PATCH paths by the selection that started them.
-// Only successful writes (including a first-prompt fallback) claim a field.
-func (st *sessionState) recordWrite(seq uint64, ch session.SettingsChange) map[string]bool {
+// Between confirmed snapshots the server's version wins, even if it
+// applied simultaneous PATCHes in reverse order. A held first-prompt
+// choice has no server version, so it still uses local submission order.
+func (st *sessionState) recordWrite(seq uint64, ch session.SettingsChange, version uint64) map[string]bool {
 	var superseded map[string]bool
 	for i, field := range settingNames {
-		if st.lastWrite[i] > seq {
+		newerSnapshot := st.lastConfirmed[i] && version > st.settingsVersion
+		if st.lastWrite[i] > seq && !newerSnapshot {
 			if superseded == nil {
 				superseded = make(map[string]bool)
 			}
 			superseded[field] = true
 		} else if settingValue(ch, field) != nil {
-			st.lastWrite[i] = seq
+			st.lastWrite[i] = max(seq, st.lastWrite[i])
+			st.lastConfirmed[i] = version != 0
 		}
 	}
 	return superseded

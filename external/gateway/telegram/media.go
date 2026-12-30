@@ -423,7 +423,7 @@ func albumID(msg *tgbotapi.Message) string {
 
 // collectAlbum runs under b.mu. A timer that already fired closes only
 // its own batch. The next batch takes a new place in the same worker.
-func (b *Bot) collectAlbum(msg *tgbotapi.Message) (*pendingAlbum, bool) {
+func (b *Bot) collectAlbum(key string, msg *tgbotapi.Message) (*pendingAlbum, bool) {
 	id := albumID(msg)
 	a := b.albums[id]
 	if a != nil && !a.timer.Stop() {
@@ -432,6 +432,11 @@ func (b *Bot) collectAlbum(msg *tgbotapi.Message) (*pendingAlbum, bool) {
 	}
 	first := a == nil
 	if first {
+		// An overflow notification needs the album to decide whether
+		// it addresses us. With no notification slot, retain only the ID.
+		if b.skipAlbum(key, id) {
+			return nil, false
+		}
 		a = &pendingAlbum{chatID: msg.Chat.ID, userID: msg.From.ID, ready: make(chan struct{})}
 		b.albums[id] = a
 	}
@@ -446,6 +451,33 @@ func (b *Bot) collectAlbum(msg *tgbotapi.Message) (*pendingAlbum, bool) {
 		})
 	}
 	return a, first
+}
+
+// skipAlbum runs under b.mu. Limit the retained IDs as well as the
+// number of full albums. No rejected group owns a timer or in-flight job.
+func (b *Bot) skipAlbum(key, id string) bool {
+	now := time.Now()
+	if now.Before(b.rejectedAlbums[id]) {
+		return true
+	}
+	delete(b.rejectedAlbums, id)
+	if len(b.noticeSlots) < cap(b.noticeSlots) || !waitingFull(b.waiting[key], true) {
+		return false
+	}
+	if b.rejectedAlbums == nil {
+		b.rejectedAlbums = make(map[string]time.Time)
+	}
+	if len(b.rejectedAlbums) >= workerQueueCap {
+		var oldest string
+		for group, until := range b.rejectedAlbums {
+			if oldest == "" || until.Before(b.rejectedAlbums[oldest]) {
+				oldest = group
+			}
+		}
+		delete(b.rejectedAlbums, oldest)
+	}
+	b.rejectedAlbums[id] = now.Add(b.albumWaitOrDefault())
+	return true
 }
 
 // finishAlbum publishes a complete batch once, under b.mu.

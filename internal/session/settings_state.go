@@ -77,8 +77,10 @@ type armedOverride struct {
 // running turn holds, and what the last operator turn held. Process memory
 // only - a restart forgets a detour, the way it forgets the turn itself.
 type turnSettings struct {
-	armed  map[string]*armedOverride
-	active turnValues
+	picture  *pictureRoute             // first provider request only
+	reserved map[string]*armedOverride // pending consumption for a file turn
+	armed    map[string]*armedOverride
+	active   turnValues
 	// last is what the most recent operator turn held: a permission resume
 	// continues that turn and takes the same values back.
 	last turnValues
@@ -188,6 +190,84 @@ func (s *State) ClearTurnOverride(setting string) {
 	s.bumpSettingsRevision()
 }
 
+// A file turn exposes its temporary settings while preparing, but only
+// consumes them once it reaches the runner. A replacement --once has a
+// different pointer, even if the operator chooses the very same value.
+type pictureRoute struct {
+	model, mode, toolset string
+}
+
+func (s *State) preparePictureTurn(model string) *pictureRoute {
+	r := &pictureRoute{model: model}
+	s.settingsMu.Lock()
+	s.turn.reserved = make(map[string]*armedOverride, len(s.turn.armed))
+	var held turnValues
+	for setting, o := range s.turn.armed {
+		if o.turnsLeft > 0 {
+			s.turn.reserved[setting] = o
+			held.set(setting, o.value)
+		}
+	}
+	s.turn.active = held
+	s.settingsMu.Unlock()
+	s.bumpSettingsRevision()
+	r.mode, r.toolset = s.EffectiveMode(), s.EffectiveToolset()
+	return r
+}
+
+// commitUpload is shared by ordinary turns and plan runs. Settings writers
+// may run during MCP connection, mention resolution and observer callbacks.
+// Check the route again and keep it stable until the first provider response.
+func (m *Manager) commitUpload(s *State, u *AssetUpload, plan bool) error {
+	if u == nil {
+		return nil
+	}
+	if r := u.route; r != nil {
+		s.settingsWriteMu.Lock()
+		defer s.settingsWriteMu.Unlock()
+		if plan {
+			// A plan explicitly enters agent mode before starting.
+			r.mode = string(ModeAgent)
+		}
+		if s.EffectiveModelID(m.activeCfg()) != r.model || s.EffectiveMode() != r.mode || s.EffectiveToolset() != r.toolset {
+			return ErrSettingsChanged
+		}
+		s.settingsMu.Lock()
+		for name, o := range s.turn.reserved {
+			if s.turn.armed[name] == o {
+				o.turnsLeft--
+				if o.turnsLeft == 0 {
+					delete(s.turn.armed, name)
+				}
+			}
+		}
+		s.turn.reserved = nil
+		s.turn.last = s.turn.active
+		s.turn.picture = r
+		s.settingsMu.Unlock()
+		s.bumpSettingsRevision()
+	}
+	u.commit()
+	return nil
+}
+
+// ReleasePictureRoute lets subsequent steps follow live selections again.
+// EndTurnSettings also releases it when the first request never succeeds.
+func (s *State) ReleasePictureRoute() {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if s.turn.picture != nil {
+		s.turn.picture = nil
+		s.bumpSettingsRevision()
+	}
+}
+
+func (s *State) pictureRoute() *pictureRoute {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	return s.turn.picture
+}
+
 // BeginOperatorTurnSettings starts the settings of a turn an operator
 // started: every armed override gives up one of its turns and the values
 // become the turn's for its whole length.
@@ -225,6 +305,8 @@ func (s *State) ResumeTurnSettings() {
 func (s *State) EndTurnSettings() {
 	s.settingsMu.Lock()
 	s.turn.active = turnValues{}
+	s.turn.reserved = nil
+	s.turn.picture = nil
 	s.settingsMu.Unlock()
 	s.bumpSettingsRevision()
 }
@@ -258,6 +340,12 @@ func (s *State) TurnOverrides() []TurnOverride {
 	for _, setting := range settingOrder {
 		active := s.turn.active.get(setting)
 		armed := s.turn.armed[setting]
+		// Show only future turns while this one is preparing. An
+		// unspent reservation becomes visible again on refusal.
+		if armed != nil && armed == s.turn.reserved[setting] {
+			out = append(out, TurnOverride{Setting: setting, Value: active, TurnsLeft: armed.turnsLeft - 1, Active: true})
+			continue
+		}
 		switch {
 		case armed != nil && active != "" && armed.value == active:
 			out = append(out, TurnOverride{Setting: setting, Value: active, TurnsLeft: armed.turnsLeft, Active: true})
@@ -276,6 +364,9 @@ func (s *State) TurnOverrides() []TurnOverride {
 // EffectiveMode is the operating mode the running turn works in: its own
 // when it holds one, the session's otherwise.
 func (s *State) EffectiveMode() string {
+	if r := s.pictureRoute(); r != nil {
+		return r.mode
+	}
 	if m := s.TurnSetting(SettingMode); m != "" {
 		return m
 	}
