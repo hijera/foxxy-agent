@@ -138,12 +138,12 @@ type settingsProbe struct {
 // fresh GET can establish a lower baseline after restart, but only if
 // neither an event nor a client write overtook it.
 type settingsRead struct {
-	revision, seq   uint64
-	versions, turns [len(settingNames)]uint64
+	version, revision, seq uint64
+	versions, turns        [len(settingNames)]uint64
 }
 
 func (st *sessionState) readFence() settingsRead {
-	return settingsRead{st.settingsRevision, st.writeSeq, st.versions, st.turnVersions}
+	return settingsRead{st.settingsVersion, st.settingsRevision, st.writeSeq, st.versions, st.turnVersions}
 }
 
 func (h *Handler) beginSettingsRead(st *sessionState) settingsRead {
@@ -152,32 +152,48 @@ func (h *Handler) beginSettingsRead(st *sessionState) settingsRead {
 	return st.readFence()
 }
 
-func (st *sessionState) adoptReadVersion(read settingsRead, version uint64) bool {
-	if version == 0 || version >= st.settingsVersion {
-		return true
+// A stale history response alone is not evidence of a restart. Each live
+// snapshot advances the process counter, so confirm a lower baseline with
+// a second read. Always take the revision from the same response.
+func (h *Handler) adoptSettingsRead(ctx context.Context, sid string, st *sessionState, read settingsRead, probe settingsProbe) (settingsProbe, error) {
+	if probe.Settings == nil {
+		return probe, nil
 	}
-	if read != st.readFence() {
-		return false
+	version := probe.Settings.Version
+	reset := version != 0 && version < read.version
+	if reset {
+		var fresh settingsProbe
+		if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &fresh); err != nil {
+			return settingsProbe{}, fmt.Errorf("%w: confirm settings version: %v", session.ErrSettingsChanged, err)
+		}
+		if fresh.Settings == nil || fresh.Settings.Version <= version {
+			return settingsProbe{}, session.ErrSettingsChanged
+		}
+		probe = fresh
 	}
-	st.settingsVersion = 0
-	return true
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// Never authorize a retry using a revision whose snapshot we rejected.
+	if h.sessions[sid] != st || (reset && read != st.readFence()) {
+		return settingsProbe{}, session.ErrSettingsChanged
+	}
+	if reset {
+		st.settingsVersion = 0
+	} else if version != 0 && version < st.settingsVersion {
+		return settingsProbe{}, session.ErrSettingsChanged
+	}
+	h.mirrorSettingsLocked(st, *probe.Settings)
+	return probe, nil
 }
 
 func (h *Handler) probeSettings(ctx context.Context, sid string) (settingsProbe, error) {
 	st := h.session(sid)
 	read := h.beginSettingsRead(st)
 	var probe settingsProbe
-	err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe)
-	if err == nil && probe.Settings != nil {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		// Never authorize a retry using a revision whose snapshot we rejected.
-		if h.sessions[sid] != st || !st.adoptReadVersion(read, probe.Settings.Version) {
-			return settingsProbe{}, session.ErrSettingsChanged
-		}
-		h.mirrorSettingsLocked(st, *probe.Settings)
+	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe); err != nil {
+		return settingsProbe{}, err
 	}
-	return probe, err
+	return h.adoptSettingsRead(ctx, sid, st, read, probe)
 }
 
 func (h *Handler) readSettingsRevision(ctx context.Context, sid string) (*uint64, error) {

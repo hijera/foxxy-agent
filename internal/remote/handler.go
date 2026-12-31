@@ -371,9 +371,6 @@ func (h *Handler) adoptHistory(id string, st *sessionState, msgs *messagesRespon
 		}
 	}
 	st.historyRev, st.historyLoaded = msgs.MessagesRev, true
-	if msgs.Settings != nil && st.adoptReadVersion(msgs.read, msgs.Settings.Version) {
-		h.mirrorSettingsLocked(st, *msgs.Settings)
-	}
 	h.mu.Unlock()
 	// The goal is the session's too: the footer shows it on entering.
 	if msgs.Goal != nil {
