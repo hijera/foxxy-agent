@@ -134,11 +134,48 @@ type settingsProbe struct {
 	Settings *acp.SessionSettings `json:"settings"`
 }
 
+// Versions order events and PATCH replies within one server process. A
+// fresh GET can establish a lower baseline after restart, but only if
+// neither an event nor a client write overtook it.
+type settingsRead struct {
+	revision, seq   uint64
+	versions, turns [len(settingNames)]uint64
+}
+
+func (st *sessionState) readFence() settingsRead {
+	return settingsRead{st.settingsRevision, st.writeSeq, st.versions, st.turnVersions}
+}
+
+func (h *Handler) beginSettingsRead(st *sessionState) settingsRead {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return st.readFence()
+}
+
+func (st *sessionState) adoptReadVersion(read settingsRead, version uint64) bool {
+	if version == 0 || version >= st.settingsVersion {
+		return true
+	}
+	if read != st.readFence() {
+		return false
+	}
+	st.settingsVersion = 0
+	return true
+}
+
 func (h *Handler) probeSettings(ctx context.Context, sid string) (settingsProbe, error) {
+	st := h.session(sid)
+	read := h.beginSettingsRead(st)
 	var probe settingsProbe
 	err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(sid)+"/messages?limit=1", &probe)
 	if err == nil && probe.Settings != nil {
-		h.mirrorSettings(sid, *probe.Settings)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		// Never authorize a retry using a revision whose snapshot we rejected.
+		if h.sessions[sid] != st || !st.adoptReadVersion(read, probe.Settings.Version) {
+			return settingsProbe{}, session.ErrSettingsChanged
+		}
+		h.mirrorSettingsLocked(st, *probe.Settings)
 	}
 	return probe, err
 }
@@ -193,10 +230,13 @@ func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionStat
 	if !deferWrite {
 		if revision != nil {
 			h.mu.Lock()
-			newer := st.newerWrite(seq, ch)
+			some, all := st.supersededFields(seq, ch)
 			h.mu.Unlock()
-			if newer {
+			if all {
 				return h.SessionSettings(sid)
+			}
+			if some {
+				return acp.SessionSettings{}, session.ErrSettingsChanged
 			}
 		}
 		snap, hasSnapshot, err = h.patchSettings(ctx, sid, body, revision)
@@ -205,9 +245,9 @@ func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionStat
 		var ae *apiError
 		if revision != nil && errors.As(err, &ae) && ae.code == "settings_changed" {
 			h.mu.Lock()
-			newer := st.newerWrite(seq, ch)
+			_, all := st.supersededFields(seq, ch)
 			h.mu.Unlock()
-			if newer {
+			if all {
 				return h.SessionSettings(sid)
 			}
 			// A different client may have won. Do not retry this PATCH
@@ -246,6 +286,9 @@ func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionStat
 		ch = remaining[0]
 		st.keepNewerSettings(&snap, superseded)
 	}
+	if ch.Mode != nil && ch.Turns == 0 {
+		st.pendingProfile = nil
+	}
 	if !hasSnapshot {
 		// A 204 acknowledges just the named fields. Unlike a missing
 		// session, it must never replay the change on the next prompt.
@@ -273,13 +316,21 @@ func (h *Handler) applySettings(ctx context.Context, sid string, st *sessionStat
 	return snap, nil
 }
 
-func (st *sessionState) newerWrite(seq uint64, ch session.SettingsChange) bool {
+// Skip a conditional write only when every requested field was replaced.
+// A partial conflict must leave the other defaults available for retry.
+func (st *sessionState) supersededFields(seq uint64, ch session.SettingsChange) (some, all bool) {
+	all = true
 	for i, name := range settingNames {
-		if st.lastWrite[i] > seq && settingValue(ch, name) != nil {
-			return true
+		if settingValue(ch, name) == nil {
+			continue
+		}
+		if st.lastWrite[i] > seq {
+			some = true
+		} else {
+			all = false
 		}
 	}
-	return false
+	return some, all
 }
 
 // A legacy selector and an ordinary PATCH must disarm the same fields.
@@ -381,22 +432,54 @@ func (st *sessionState) keepNewerSettings(snap *acp.SessionSettings, fields map[
 	}
 }
 
+type permissionGuardKey struct{}
+
+// WithPermissionGuard carries the submission's ordering check across remote
+// preparation. The console keeps accepting permission changes during I/O.
+func WithPermissionGuard(ctx context.Context, current func(string) string) context.Context {
+	return context.WithValue(ctx, permissionGuardKey{}, current)
+}
+
+// Refresh the text after capability checks and the settings read. From
+// here on the server checks the revision while committing the commands.
+func (h *Handler) guardPermission(ctx context.Context, sid, text string, revision *uint64) (string, *uint64, error) {
+	current, ok := ctx.Value(permissionGuardKey{}).(func(string) string)
+	if !ok {
+		return text, revision, nil
+	}
+	if updated := current(text); updated != text {
+		return updated, revision, nil
+	}
+	if revision == nil {
+		var err error
+		revision, err = h.readSettingsRevision(ctx, sid)
+		if err != nil && !isNotFound(err) {
+			return "", nil, fmt.Errorf("%w: check permissions before sending: %w", errPromptNotSent, err)
+		}
+	}
+	return current(text), revision, nil
+}
+
 // EnqueueFollowUp queues what the operator typed during a remote turn. The
 // server takes settings commands off its start (they apply at once) and
 // answers without a message when nothing was left to queue.
-func (h *Handler) EnqueueFollowUp(_ context.Context, sessionID, text, _ string) (session.QueuedMessage, bool, string, error) {
-	return h.EnqueueFollowUpWithMode(context.Background(), sessionID, text, "", session.QueueModeSteer, nil)
+func (h *Handler) EnqueueFollowUp(ctx context.Context, sessionID, text, _ string) (session.QueuedMessage, bool, string, error) {
+	return h.EnqueueFollowUpWithMode(ctx, sessionID, text, "", session.QueueModeSteer, nil)
 }
 
 func (h *Handler) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, source string, mode session.QueueMode, parts []acp.ImagePartRef) (session.QueuedMessage, bool, string, error) {
 	return h.EnqueueFollowUpWithLocale(ctx, sessionID, text, source, mode, parts, "")
 }
 
-func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef, lang string) (session.QueuedMessage, bool, string, error) {
+func (h *Handler) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text, _ string, mode session.QueueMode, parts []acp.ImagePartRef, lang string) (session.QueuedMessage, bool, string, error) {
 	if len(parts) > 0 {
 		if err := h.checkInlineFiles(h.controlCtx, parts); err != nil {
 			return session.QueuedMessage{}, false, "", err
 		}
+	}
+	text, revision, err := h.guardPermission(ctx, sessionID, text, nil)
+	if err != nil {
+		return session.QueuedMessage{}, false, "", err
 	}
 	fence := h.queueRequestFence(sessionID)
 	var out struct {
@@ -404,7 +487,11 @@ func (h *Handler) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, 
 		ImagesDropped int    `json:"images_dropped"`
 		Notice        string `json:"notice"`
 	}
-	if err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]interface{}{"text": text, "mode": mode, "inline_files": parts, "require_inline_files": len(parts) > 0, "lang": lang}, &out); err != nil {
+	body := map[string]any{"text": text, "mode": mode, "inline_files": parts, "require_inline_files": len(parts) > 0, "lang": lang}
+	if revision != nil {
+		body["ifSettingsRevision"] = *revision
+	}
+	if err := h.postJSON(h.controlCtx, queuePath(sessionID), body, &out); err != nil {
 		if errors.Is(err, errQueueReceipt) {
 			return session.QueuedMessage{Text: text, Mode: mode}, true, err.Error(), nil
 		}
@@ -521,7 +608,7 @@ func (h *Handler) mirrorSettingsLocked(st *sessionState, snap acp.SessionSetting
 		st.modelID = snap.Model
 	}
 	st.reasoning = snap.Reasoning
-	if snap.Mode != "" {
+	if snap.Mode != "" && st.pendingProfile == nil {
 		st.mode = snap.Mode
 	}
 	st.permissionMode = snap.PermissionMode
@@ -648,11 +735,15 @@ func (p *pendingPromptSettings) defaultsFor(ch *session.SettingsChange) session.
 	return base
 }
 
+func (p *pendingPromptSettings) hasChoices() bool {
+	return p.pendingModel != "" || p.pendingReasoning != "" || len(p.pendingSettings) > 0
+}
+
 // A lost response is not evidence that a one-turn setting is still unused.
 // Only persistent choices are candidates for reconciliation.
 func (p *pendingPromptSettings) keepDefaults() {
 	p.pendingSettings = slices.DeleteFunc(p.pendingSettings, func(c session.SettingsChange) bool { return c.Turns > 0 })
-	p.unconfirmed = p.pendingModel != "" || p.pendingReasoning != "" || len(p.pendingSettings) > 0
+	p.unconfirmed = p.hasChoices()
 }
 
 // Only the permanent fields of the snapshot can confirm a held default.
@@ -810,7 +901,11 @@ func (h *Handler) sessionSettingsLocked(sid string, st *sessionState) acp.Sessio
 // overlayDefaults keeps the server snapshot intact for comparisons with
 // later events. A first snapshot can describe defaults that a retry will
 // replace with the persistent choices still held by this client.
-func (p *pendingPromptSettings) overlayDefaults(snap *acp.SessionSettings) {
+func (st *sessionState) overlayDefaults(snap *acp.SessionSettings) {
+	if st.pendingProfile != nil {
+		snap.Mode = *st.pendingProfile
+	}
+	p := &st.pendingPromptSettings
 	if p.pendingModel != "" {
 		snap.Model = p.pendingModel
 	}

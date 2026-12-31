@@ -194,6 +194,7 @@ func (s *State) ClearTurnOverride(setting string) {
 // consumes them once it reaches the runner. A replacement --once has a
 // different pointer, even if the operator chooses the very same value.
 type pictureRoute struct {
+	cfg                  *config.Config // configuration that validated the upload
 	model, mode, toolset string
 }
 
@@ -248,7 +249,8 @@ func (m *Manager) commitUploadLocked(s *State, u *AssetUpload, plan bool) error 
 		u.route = s.preparePictureTurn(pending.model)
 	} else if u != nil && u.route != nil {
 		r := u.route
-		if s.EffectiveModelID(m.activeCfg()) != r.model || s.EffectiveMode() != r.mode || s.EffectiveToolset() != r.toolset {
+		cfg := m.activeCfg()
+		if (r.cfg != nil && cfg != r.cfg) || s.EffectiveModelID(cfg) != r.model || s.EffectiveMode() != r.mode || s.EffectiveToolset() != r.toolset {
 			return ErrSettingsChanged
 		}
 	}

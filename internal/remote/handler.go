@@ -96,10 +96,11 @@ type sessionState struct {
 	// createOrigin is the origin the server is asked to record when the first
 	// prompt creates this session (X-FoxxyCode-Session-Origin); empty for a
 	// session that exists on the server already.
-	createOrigin string
-	mode         string
-	modelID      string
-	reasoning    string
+	createOrigin   string
+	mode           string
+	pendingProfile *string // unsent ACP session/set_mode selection
+	modelID        string
+	reasoning      string
 	// permissionMode mirrors the server session's permission mode, and
 	// settingsVersion the last settings snapshot adopted (settings.go).
 	permissionMode   string
@@ -365,15 +366,15 @@ func (h *Handler) adoptHistory(id string, st *sessionState, msgs *messagesRespon
 			st.modelID = msgs.SelectedModelID
 		}
 		st.reasoning = msgs.SelectedReasoning
-		if msgs.Mode != "" {
+		if msgs.Mode != "" && st.pendingProfile == nil {
 			st.mode = msgs.Mode
 		}
 	}
 	st.historyRev, st.historyLoaded = msgs.MessagesRev, true
-	h.mu.Unlock()
-	if msgs.Settings != nil {
-		h.mirrorSettings(id, *msgs.Settings)
+	if msgs.Settings != nil && st.adoptReadVersion(msgs.read, msgs.Settings.Version) {
+		h.mirrorSettingsLocked(st, *msgs.Settings)
 	}
+	h.mu.Unlock()
 	// The goal is the session's too: the footer shows it on entering.
 	if msgs.Goal != nil {
 		h.mirrorGoal(id, msgs.Goal.Goal, msgs.Goal.Version)
@@ -490,7 +491,10 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 	}
 	st := h.session(params.SessionID)
 	h.mu.Lock()
+	st.writeSeq++
+	st.recordWrite(st.writeSeq, session.SettingsChange{Mode: &params.ModeID}, 0)
 	st.mode = params.ModeID
+	st.pendingProfile = &params.ModeID
 	st.supersedePending(session.SettingsChange{Mode: &params.ModeID})
 	h.mu.Unlock()
 	if sender := h.currentSender(); sender != nil {

@@ -1144,11 +1144,13 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	go func() {
 		defer a.workers.Done()
 		updates := &sender{app: a, onResponse: finishSend}
+		ctx := a.workCtx
 		if result.permission.order != nil {
+			ctx = remote.WithPermissionGuard(ctx, result.permission.current)
 			// Keep result.text as the original key for releasing image pins.
 			params.Prompt[0].Text = result.permission.current(result.text)
 		}
-		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, updates, opts)
+		res, err := a.mgr.HandleSessionPromptWithSender(ctx, params, updates, opts)
 		if res != nil {
 			result.stop = string(res.StopReason)
 		}

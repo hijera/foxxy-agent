@@ -466,10 +466,16 @@ PATCH returns the new `settingsRevision` for the next write. This revision
 tracks changes, whereas `settings.version` orders snapshots.
 The optional `settings.writtenDefaults` lists the session settings explicitly
 written since the session opened, including a choice equal to its initial
-value. Temporary overrides do not add entries. On retry, a client can pass
+value. Temporary overrides do not add entries. A client can pass
 the revision as `metadata.ifSettingsRevision` in `POST /v1/responses` for
 a session profile. If the revision has changed before the server checks the
 request, it returns `409 settings_changed` before applying any commands.
+
+For a follow-up that starts with a settings command, pass the same number
+as `ifSettingsRevision` in the JSON body of `POST /foxxycode/sessions/{id}/queue`.
+If the revision is stale, the server returns `409 settings_changed` without
+applying the command or queuing the message. Keep the draft and refresh the
+settings before retrying.
 
 First check that `GET /foxxycode/info` reports `requireInlineFiles: true`.
 Older servers may ignore the requirement and run the request without files.

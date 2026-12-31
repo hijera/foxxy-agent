@@ -120,25 +120,40 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			pending.keepDefaults()
 		}
 		if restore || uncertain {
-			if restore && !pending.defaultsFor(nil).Empty() {
+			if restore && pending.hasChoices() {
 				pending.refused = true
 			}
 			h.restorePendingSettings(st, pending)
 		}
 	}()
 	var retryRevision *uint64
-	if pending.unconfirmed || (pending.refused && !pending.defaultsFor(nil).Empty()) {
+	if pending.unconfirmed || (pending.refused && pending.hasChoices()) {
 		// Both a definite refusal and a lost response can leave a session
 		// behind. Check the same revision that supplied the snapshot.
 		probe, err := h.probeSettings(streamCtx, sid)
 		if err != nil && !isNotFound(err) {
 			return nil, fmt.Errorf("%w: check remote settings before retry: %w", errPromptNotSent, err)
 		}
-		if pending.unconfirmed && probe.Settings != nil {
-			pending.reconcileDefaults(*probe.Settings)
+		if probe.Settings != nil {
+			if pending.unconfirmed {
+				pending.reconcileDefaults(*probe.Settings)
+			} else {
+				// A refused request did not consume --once, but a later
+				// explicit default disarms it even when the value is unchanged.
+				written := make(map[string]bool)
+				for _, field := range probe.Settings.WrittenDefaults {
+					written[field] = true
+				}
+				pending.remove(written)
+			}
 		}
 		pending.unconfirmed = false
 		retryRevision = probe.Revision
+	}
+	input, attachments := promptInput(params.Prompt)
+	input, revision, err := h.guardPermission(streamCtx, sid, input, retryRevision)
+	if err != nil {
+		return nil, err
 	}
 	h.mu.Lock()
 	pending.discardSuperseded(st)
@@ -148,7 +163,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if retryRevision != nil {
 		send, held = pending.splitArmed(armedSettings(st.overrides))
 	}
-	mode := st.mode
+	mode, profile := st.mode, st.pendingProfile
 	defaultModel := st.modelID
 	if defaultModel == "" {
 		defaultModel = h.defModel
@@ -159,7 +174,6 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		mode = "agent"
 	}
 	selected, reasoning := send.pendingModel, send.pendingReasoning
-	input, attachments := promptInput(params.Prompt)
 	// Settings asked for before the server had this session travel as the
 	// commands that ask for them, at the start of its first prompt.
 	changes := send.pendingSettings
@@ -182,11 +196,11 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if selected != "" {
 		body.Metadata = map[string]string{"model": selected}
 	}
-	if retryRevision != nil {
+	if revision != nil {
 		if body.Metadata == nil {
 			body.Metadata = map[string]string{}
 		}
-		body.Metadata["ifSettingsRevision"] = strconv.FormatUint(*retryRevision, 10)
+		body.Metadata["ifSettingsRevision"] = strconv.FormatUint(*revision, 10)
 	}
 	if opts != nil && opts.Lang != "" {
 		if body.Metadata == nil {
@@ -252,7 +266,7 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 		replyErr := h.remoteError(res, payload)
 		var apiErr *apiError
-		if retryRevision != nil && errors.As(replyErr, &apiErr) && apiErr.code == "settings_changed" {
+		if revision != nil && errors.As(replyErr, &apiErr) && apiErr.code == "settings_changed" {
 			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
 			_, _ = h.probeSettings(refresh, sid)
 			cancel()
@@ -284,6 +298,13 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, turn.turnErr
 	case turn.done || cancelled:
 		uncertain = !turn.done
+		if profile != nil && turn.done && !cancelled {
+			h.mu.Lock()
+			if st.pendingProfile == profile {
+				st.pendingProfile = nil
+			}
+			h.mu.Unlock()
+		}
 		if retryRevision != nil && turn.done && !cancelled {
 			// The preflight snapshot predates the accepted commands. A
 			// client without events still needs the resulting selections.

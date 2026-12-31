@@ -302,6 +302,10 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 				}
 			}
 		}
+		ctx := context.Background()
+		if permission.order != nil {
+			ctx = remote.WithPermissionGuard(ctx, permission.current)
+		}
 		outbound := permission.current(body)
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
@@ -312,13 +316,13 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 		if withLocale, ok := mgr.(interface {
 			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, outbound, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(ctx, sessionID, outbound, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
 		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, outbound, "console", mode, images)
+			message, queued, _, err = withMode.EnqueueFollowUpWithMode(ctx, sessionID, outbound, "console", mode, images)
 		} else {
-			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, outbound, "console")
+			message, queued, _, err = mgr.EnqueueFollowUp(ctx, sessionID, outbound, "console")
 		}
 		if err != nil {
 			return queueResult{action: "enqueue", text: body, permission: permission, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}

@@ -545,7 +545,7 @@ func TestDelayedPromptKeepsNewerPermission(t *testing.T) {
 	}
 }
 
-func checkDelayedPromptPermission(t *testing.T, scenario string) {
+func permissionTestConfig(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	home := t.TempDir()
 	const settings = `providers:
@@ -567,6 +567,12 @@ agent:
 	if err != nil {
 		t.Fatal(err)
 	}
+	return cfg, home
+}
+
+func checkDelayedPromptPermission(t *testing.T, scenario string) {
+	t.Helper()
+	cfg, home := permissionTestConfig(t)
 	called := make(chan string, 1)
 	run := func(_ context.Context, st *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
 		called <- st.EffectivePermissionMode()

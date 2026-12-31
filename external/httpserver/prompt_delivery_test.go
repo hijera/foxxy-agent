@@ -1034,3 +1034,133 @@ func TestInterruptedPhotoRespectsConcurrentSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedTemporaryPermission(t *testing.T) {
+	for _, variant := range []string{"permanent", "once", "once-plus-mode"} {
+		t.Run(variant, func(t *testing.T) {
+			called := make(chan string, 2)
+			_, mgr, h, sid := newPromptDeliveryServer(t, func(st *session.State) { called <- st.EffectivePermissionMode() })
+			perm, ask, mode := "bypass", "ask", "debug"
+			if variant == "once-plus-mode" {
+				if _, err := h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{Mode: &mode}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ch := session.SettingsChange{PermissionMode: &perm}
+			if variant != "permanent" {
+				ch.Turns = 1
+			}
+			if _, err := h.ApplySessionSettings(t.Context(), sid, ch); err != nil {
+				t.Fatal(err)
+			}
+			_, err := h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "/model openai/gpt-4o\ninspect"), noopSender{}, nil)
+			if !remote.ImagesRefused(err) || len(called) != 0 {
+				t.Fatal("precondition", err, len(called))
+			}
+			snap, err := mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{PermissionMode: &ask, SessionOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.PermissionMode != "ask" {
+				t.Fatalf("expected ask, got %+v", snap)
+			}
+			_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil)
+			if err != nil || len(called) != 1 {
+				t.Fatalf("retry: %v, runs=%d", err, len(called))
+			}
+			if actual := <-called; actual != ask {
+				t.Fatalf("after newer explicit ask (%v), retry ran with %q", snap.WrittenDefaults, actual)
+			}
+		})
+	}
+}
+
+func TestRemoteAskSurvivesSelectorPatch(t *testing.T) {
+	for _, variant := range []string{"control", "model", "reasoning"} {
+		t.Run(variant, func(t *testing.T) {
+			called := make(chan string, 2)
+			mgr, sid := newPromptDeliverySession(t, func(st *session.State) { called <- st.EffectiveMode() })
+			_, _, h, _ := startPromptDeliveryServer(t, mgr)
+			if err := h.HandleSessionSetMode(t.Context(), acp.SessionSetModeParams{SessionID: sid, ModeID: "ask"}); err != nil {
+				t.Fatal(err)
+			}
+			if variant != "control" {
+				value := "openai/gpt-5"
+				if variant == "reasoning" {
+					value = "high"
+				}
+				_, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: sid, ConfigID: variant, Value: value})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil)
+			if err != nil || len(called) != 1 {
+				t.Fatalf("next: %v, runs=%d", err, len(called))
+			}
+			if actual := <-called; actual != "ask" {
+				t.Fatalf("expected read-only ask, got %q", actual)
+			}
+		})
+	}
+}
+
+func TestMixedRetryKeepsIndependentDefault(t *testing.T) {
+	for _, variant := range []string{"control", "newer"} {
+		t.Run(variant, func(t *testing.T) {
+			called := make(chan string, 3)
+			ts, mgr, _, _ := newPromptDeliveryServer(t, func(st *session.State) { called <- st.EffectiveToolset() })
+			var armed atomic.Bool
+			var h *remote.Handler
+			var sid string
+			var err error
+			rt := settingsDelayTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method == "PATCH" && armed.CompareAndSwap(true, false) {
+					ask := "ask"
+					if _, e := h.ApplySessionSettings(r.Context(), sid, session.SettingsChange{PermissionMode: &ask, SessionOnly: true}); e != nil {
+						return nil, e
+					}
+				}
+				return http.DefaultTransport.RoundTrip(r)
+			})
+			h, err = remote.NewHandler(remote.Options{BaseURL: ts.URL, HTTPClient: &http.Client{Transport: rt}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: mgr.Cfg().Paths.CWD})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid = res.SessionID
+			lean, narrow, edit, perm := "lean", "narrow", "accept_edits", "bypass"
+			if _, err := h.ApplySessionSettings(t.Context(), sid, session.SettingsChange{PermissionMode: &perm, Toolset: &lean}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "/model openai/gpt-4o\ninspect"), noopSender{}, nil)
+			if !remote.ImagesRefused(err) || len(called) != 0 {
+				t.Fatal("precondition", err, len(called))
+			}
+			_, err = mgr.ApplySessionSettings(t.Context(), sid, session.SettingsChange{PermissionMode: &edit, Toolset: &narrow, Turns: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			armed.Store(variant == "newer")
+			for i, want := range []string{narrow, lean} {
+				_, err = h.HandleSessionPromptWithSender(t.Context(), firstPhoto(sid, "inspect"), noopSender{}, nil)
+				if err != nil || len(called) != 1 {
+					t.Fatalf("retry %d: %v, runs=%d", i, err, len(called))
+				}
+				if actual := <-called; actual != want {
+					t.Fatalf("turn %d: expected %q, got %q after independent permission update", i+1, want, actual)
+				}
+			}
+			if armed.Load() {
+				t.Fatal("no conditional PATCH")
+			}
+			if variant == "newer" && mgr.SessionByID(sid).GetPermissionMode() != "ask" {
+				t.Fatal("toolset restoration also restored stale permissions")
+			}
+		})
+	}
+}

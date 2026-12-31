@@ -714,3 +714,36 @@ func TestEmptySelectorPatchDisarmsPreviousModel(t *testing.T) {
 		t.Fatalf("selected=%q, next=%q stale=%+v", snap.Model, got, snap.Overrides)
 	}
 }
+
+func TestRetrySettingsAfterVersionReset(t *testing.T) {
+	for _, concurrent := range []bool{false, true} {
+		var h *Handler
+		const sid = "sess_retry"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if concurrent {
+				h.mirrorSettings(sid, acp.SessionSettings{Version: 101, Mode: "plan"})
+			}
+			_, _ = io.WriteString(w, `{"settingsRevision":3,"settings":{"version":4,"mode":"ask","permissionMode":"ask","writtenDefaults":["permission_mode"]}}`)
+		}))
+		var err error
+		h, err = NewHandler(Options{BaseURL: srv.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { h.Close() })
+		st := h.session(sid)
+		bypass := "bypass"
+		st.pendingSettings = []session.SettingsChange{{PermissionMode: &bypass}}
+		h.mirrorSettings(sid, acp.SessionSettings{Version: 100, Mode: "agent"})
+		probe, err := h.probeSettings(t.Context(), sid)
+		snap, _ := h.SessionSettings(sid)
+		if concurrent {
+			if err == nil || probe.Revision != nil || snap.Version != 101 || snap.Mode != "plan" {
+				t.Fatalf("overtaken read: %+v, %v, settings=%+v", probe, err, snap)
+			}
+		} else if err != nil || probe.Revision == nil || *probe.Revision != 3 || snap.Version != 4 || snap.Mode != "ask" || snap.PermissionMode != "ask" {
+			t.Fatalf("fresh read after restart: %+v, %v, settings=%+v", probe, err, snap)
+		}
+	}
+}

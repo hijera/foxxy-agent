@@ -380,6 +380,7 @@ func TestGoalChainQueuedMessageIsNotAKickoff(t *testing.T) {
 func TestGoalChainRetriesABusySession(t *testing.T) {
 	h := newChainHarness(t)
 	h.mgr.SetGoalChainRetryForTest(20*time.Millisecond, 50*time.Millisecond, 5*time.Second)
+	completed := make(chan string, 1)
 	var release func()
 	starter := h.start
 	h.mgr.SetGoalChainStarter(func(ctx context.Context, params acp.SessionPromptParams, opts *session.PromptRunOpts) error {
@@ -392,25 +393,24 @@ func TestGoalChainRetriesABusySession(t *testing.T) {
 			release = rel
 			time.AfterFunc(150*time.Millisecond, rel)
 		}
-		return starter(ctx, params, opts)
+		// h.started also reports busy attempts. A buffered failure can
+		// be read while the successful retry is still writing its bundle.
+		err := starter(ctx, params, opts)
+		if err == nil {
+			completed <- params.SessionID
+		}
+		return err
 	})
 	h.writesInFirstTurn(nextTask, "write the release notes")
 	h.prompt(h.sid, "/goal --then-file .foxxycode/next-task.md ship the fix")
-	var next string
-	deadline := time.After(10 * time.Second)
-	for {
-		select {
-		case id := <-h.started:
-			next = id
-		case <-deadline:
-			t.Fatal("the chained turn never ran")
+	select {
+	case id := <-completed:
+		runs := h.runsIn(id)
+		if len(runs) != 1 || runs[0].marker == nil || runs[0].marker.Kind != acp.GoalTurnKickoff {
+			t.Fatalf("chained runs = %+v", runs)
 		}
-		if runs := h.runsIn(next); len(runs) > 0 {
-			if runs[0].marker == nil || runs[0].marker.Kind != acp.GoalTurnKickoff {
-				t.Fatalf("first run = %+v", runs[0])
-			}
-			return
-		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the chained turn never finished")
 	}
 }
 

@@ -31,6 +31,7 @@ func (s *Server) registerQueueRoutes() {
 
 // queueBody is what a client posts to add a follow-up.
 type queueBody struct {
+	IfSettingsRevision *uint64           `json:"ifSettingsRevision,omitempty"`
 	Text               string            `json:"text"`
 	Lang               string            `json:"lang,omitempty"`
 	Mode               session.QueueMode `json:"mode,omitempty"`
@@ -170,8 +171,11 @@ func (s *Server) foxxycodeQueuePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	msg, queued, notice, err := s.mgr.EnqueueFollowUpWithLocale(r.Context(), id, body.Text, "web", body.Mode, files, body.Lang)
+	msg, queued, notice, err := s.mgr.EnqueueFollowUpIfCurrent(id, body.Text, "web", body.Mode, files, body.Lang, body.IfSettingsRevision)
 	switch {
+	case errors.Is(err, session.ErrSettingsChanged):
+		s.queueError(w, http.StatusConflict, "settings_changed", err)
+		return
 	case errors.Is(err, session.ErrPictureBudget):
 		s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", err)
 		return

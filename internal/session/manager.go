@@ -1494,7 +1494,8 @@ type PromptRunOpts struct {
 	// HTTP profile selections and inline commands commit together against
 	// the revision observed before staging the files.
 	PictureSettings SettingsChange
-	PictureRevision *uint64
+	// SettingsRevision guards inline commands, including text-only prompts.
+	SettingsRevision *uint64
 
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
@@ -2021,6 +2022,11 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, err
 	}
 	var turnSettings []SettingsChange
+	var revision *uint64
+	if opts != nil && opts.SettingsRevision != nil {
+		expected := *opts.SettingsRevision
+		revision = &expected
+	}
 	takeCommands := operatorTurn && (opts == nil || !opts.SettingsTaken)
 	if operatorTurn && opts != nil && opts.SettingsTaken {
 		turnSettings = opts.TurnSettings
@@ -2029,7 +2035,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// Only text-only submissions can be handled without a turn. A
 	// prompt with files takes its commands after the originals are safe.
 	if takeCommands && len(params.ImageParts) == 0 {
-		taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted)
+		taken, err := m.takeSettingsCommands(params.SessionID, params.Prompt, "command", restricted, revision)
 		if err != nil {
 			return nil, err
 		}
@@ -2101,7 +2107,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 		} else {
 			for _, ch := range turnSettings {
-				if _, err := m.ApplySessionSettings(turnCtx, params.SessionID, ch); err != nil {
+				if _, _, err := m.commitSessionSettings(params.SessionID, ch, revision); err != nil {
 					return nil, err
 				}
 			}

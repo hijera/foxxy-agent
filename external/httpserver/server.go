@@ -1462,7 +1462,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			defer upload.Discard()
 		}
 		if len(inlineFiles) == 0 && !profileChange.Empty() {
-			err = s.mgr.ApplySessionSettingsIfCurrent(sid, profileChange, profileRevision)
+			profileRevision, err = s.mgr.CommitPromptSettings(sid, profileChange, profileRevision)
 			if errors.Is(err, session.ErrSettingsChanged) {
 				// Even a change unrelated to the model can prevent ask mode
 				// or a restricted toolset from being installed. Never run
@@ -1489,6 +1489,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		wireBridgeSession(bridge, st)
 		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, SurfaceSystemPrompt: surfacePromptFromHTTP(body.Metadata), Lang: langFromHTTP(body.Metadata), IDESnapshotID: ideSnapshotIDFromHTTP(body.Metadata)}
+		promptOpts.SettingsRevision = &profileRevision
 		promptParams := acp.SessionPromptParams{
 			SessionID: sid,
 			Prompt:    promptBlocks,
@@ -1499,7 +1500,6 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			promptOpts.PreparedPictures = prepared
 			promptOpts.Upload = upload
 			promptOpts.PictureSettings = profileChange
-			promptOpts.PictureRevision = &profileRevision
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}

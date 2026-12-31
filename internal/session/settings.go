@@ -611,13 +611,13 @@ type TakenSettings struct {
 // Only the first text block is read: it is what the operator typed. The
 // attachments a mention resolved and the bodies of skills come later, so a
 // file or a page that starts with /model switches nothing.
-func (m *Manager) TakeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
-	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false)
+func (m *Manager) TakeSettingsCommands(_ context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
+	return m.takeSettingsCommands(sessionID, prompt, source, false, nil)
 }
 
 // takeSettingsCommands is TakeSettingsCommands; sessionOnly marks every change
 // it takes SettingsChange.SessionOnly.
-func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool) (TakenSettings, error) {
+func (m *Manager) takeSettingsCommands(sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool, revision *uint64) (TakenSettings, error) {
 	out, change, err := splitPromptSettings(prompt, source, sessionOnly, false)
 	if err != nil || len(out.Names) == 0 {
 		return out, err
@@ -638,7 +638,7 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 	}
 	var notices []string
 	apply := func(ch SettingsChange) error {
-		_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
+		_, notice, err := m.commitSessionSettings(sessionID, ch, revision)
 		if err == nil {
 			notices = append(notices, notice)
 		}
@@ -736,7 +736,7 @@ type pictureUpdate struct {
 
 func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, opts *PromptRunOpts, upload *AssetUpload) (bool, error) {
 	st.settingsWriteMu.Lock()
-	if opts != nil && opts.PictureRevision != nil && *opts.PictureRevision != st.SettingsRevision() {
+	if opts != nil && opts.SettingsRevision != nil && *opts.SettingsRevision != st.SettingsRevision() {
 		st.settingsWriteMu.Unlock()
 		return false, ErrSettingsChanged
 	}
@@ -792,6 +792,7 @@ func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsC
 		return true, nil
 	}
 	upload.route = st.preparePictureTurn(model)
+	upload.route.cfg = cfg
 	st.settingsWriteMu.Unlock()
 	active := len(st.TurnOverrides()) > 0
 	if active {

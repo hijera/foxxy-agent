@@ -800,3 +800,19 @@ func TestEmptySteerPollPreservesTakeBackVersion(t *testing.T) {
 		t.Fatalf("unchanged after_turn %v, version %d -> %d, take-back rejected", rows, v, v2)
 	}
 }
+
+func TestPictureRouteRejectsConfigReload(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	u := &AssetUpload{}
+	if _, err := m.admitPictureSettings(st.ID, st, nil, &PromptRunOpts{RequirePictures: true}, u); err != nil {
+		t.Fatal(err)
+	}
+	defer st.EndTurnSettings()
+	// Same model ID, different capability while a mention is resolving.
+	m.ReplaceConfig(&config.Config{Models: []config.ModelEntry{{Model: "stub/vision"}}, Agent: cfg.Agent})
+	if err := m.commitUpload(st, u, false); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("expected refusal after reload, got %v", err)
+	}
+}

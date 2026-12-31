@@ -437,6 +437,7 @@ type messageRow struct {
 }
 
 type messagesResponse struct {
+	read     settingsRead
 	Messages []messageRow `json:"messages"`
 	// MessagesRev is the revision of the history these messages were read at:
 	// a follower of the session's running turn passes it back as since_rev,
@@ -456,6 +457,7 @@ type messagesResponse struct {
 
 func (h *Handler) sessionMessages(ctx context.Context, id string) (*messagesResponse, error) {
 	var res messagesResponse
+	res.read = h.beginSettingsRead(h.session(id))
 	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id)+"/messages", &res); err != nil {
 		return nil, err
 	}

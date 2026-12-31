@@ -60,7 +60,13 @@ func (m *Manager) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 }
 
 // EnqueueFollowUpWithLocale carries the sending surface's locale to a deferred prompt.
-func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, queued bool, notice string, err error) {
+func (m *Manager) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, queued bool, notice string, err error) {
+	return m.EnqueueFollowUpIfCurrent(sessionID, text, source, mode, parts, lang, nil)
+}
+
+// EnqueueFollowUpIfCurrent checks an optional revision in the same critical
+// section as the settings write. A conflict leaves no row in the queue.
+func (m *Manager) EnqueueFollowUpIfCurrent(sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string, revision *uint64) (msg QueuedMessage, queued bool, notice string, err error) {
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, false, "", fmt.Errorf("invalid queue mode %q", mode)
 	}
@@ -78,7 +84,7 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 	}
 	rest := strings.TrimSpace(line.Rest)
 	if rest == "" && len(parts) == 0 {
-		taken, err := m.TakeSettingsCommands(ctx, sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source)
+		taken, err := m.takeSettingsCommands(sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source, false, revision)
 		return QueuedMessage{}, false, taken.Notice, err
 	}
 	if len(line.Turns) > 0 {
@@ -102,6 +108,9 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() error {
 		st.settingsWriteMu.Lock()
 		defer st.settingsWriteMu.Unlock()
+		if revision != nil && st.SettingsRevision() != *revision {
+			return ErrSettingsChanged
+		}
 		values, err := m.validateSettingsChange(st, ch)
 		if err != nil {
 			return err
