@@ -319,6 +319,8 @@ console's very first use - no remembered pick yet - a new session starts on
 the alphabetically first configured model. Reopened and resumed sessions keep
 the model saved in their bundle, `--model` is a per-invocation override that
 does not rewrite the memory, and `foxxycode -p` always follows the configuration.
+When a prompt includes `/model <id>`, the console waits for the turn or queue to
+accept it. A refused prompt leaves the default for the next session unchanged.
 
 ![The console after /permissions bypass and a chained /model --once and /reasoning --count=3: bypass in the footer and the line of turn overrides, no line in the transcript](../assets/session-settings/session-settings-console-footer-dark.png)
 

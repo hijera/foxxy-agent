@@ -296,6 +296,7 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
+	remember := a.promptModelPick(body)
 	_, independent := submittedDraft(body, images)
 	a.holdPromptImages(body, independent, 1)
 	if finishSend == nil {
@@ -338,6 +339,9 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 				fallbackRevision: fallback,
 				err:              fmt.Errorf("could not queue the message: %w", err),
 			}
+		}
+		if remember != nil {
+			a.postUI(remember)
 		}
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a

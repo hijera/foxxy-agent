@@ -121,13 +121,7 @@ func (a *App) dispatchSettings(text string, fields []string) bool {
 		return true
 	}
 	if line.Empty() || strings.TrimSpace(line.Rest) != "" {
-		// A typed "/model <id> <prompt>" is a session-scoped pick on this
-		// surface even though the manager applies it inside the turn: the
-		// console remembers it like a menu pick (turn-scoped forms live in
-		// line.Turns and never reach this).
-		if m := line.Session.Model; m != nil && slices.Contains(a.modelIDs(), *m) {
-			a.rememberModel(*m)
-		}
+		// A prompt can still be refused. Its model follows admission.
 		return false
 	}
 	if a.busyWithLocalShell() {

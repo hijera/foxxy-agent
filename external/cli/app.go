@@ -91,6 +91,8 @@ type App struct {
 	completion *completionProvider
 	// configOpts is the last adopted session option set (model catalog).
 	configOpts []acp.ConfigOption
+	// Session model choices can be acknowledged out of order.
+	modelPickSeq, rememberedModelSeq uint64
 	// toolFullCache and toolFullPending back the async remote ctrl+o expand.
 	toolFullCache   map[string]string
 	toolFullPending map[string]bool
@@ -1139,11 +1141,18 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.turnSessionID = sessionID
 	result.sessionID = sessionID
 	result.woken = opts != nil && opts.BackgroundWake != nil
+	remember := a.promptModelPick(result.text)
 	finishSend := sync.OnceFunc(a.beginImageSend(sessionID, params.ImageParts))
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		updates := &sender{app: a, onResponse: finishSend}
+		accepted := sync.OnceFunc(func() {
+			if remember != nil {
+				a.postUI(remember)
+			}
+			finishSend()
+		})
+		updates := &sender{app: a, onResponse: accepted}
 		ctx := a.workCtx
 		if result.permission.order != nil {
 			ctx = remote.WithPermissionGuard(ctx, result.permission.current)
@@ -1151,6 +1160,9 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 			params.Prompt[0].Text = result.permission.current(result.text)
 		}
 		res, err := a.mgr.HandleSessionPromptWithSender(ctx, params, updates, opts)
+		if err == nil {
+			accepted()
+		}
 		if res != nil {
 			result.stop = string(res.StopReason)
 		}

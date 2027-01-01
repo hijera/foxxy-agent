@@ -379,6 +379,22 @@ func TestCurrentModelQueue(t *testing.T) {
 	}
 }
 
+func TestRefusedPromptKeepsRememberedModel(t *testing.T) {
+	a := multimodalApp(t)
+	a.config().Models = append(a.config().Models, config.ModelEntry{Model: "stub/text"})
+	a.rememberModel("stub/eyes")
+	a.attachImage([]byte("x"), "image/png", "x.png")
+	text := "/model stub/text inspect " + a.editor.PendingText()
+	a.editor.SetText("")
+	a.onSubmit(text)
+	if a.editor.PendingText() != text {
+		t.Fatal("the refused draft was not restored")
+	}
+	if got := loadConsoleState(a.config().Paths.Home).LastModel; got != "stub/eyes" {
+		t.Fatalf("refused prompt changed the default model to %q", got)
+	}
+}
+
 func TestLocalSubmissionChangedModel(t *testing.T) {
 	a := multimodalApp(t)
 	a.config().Models = append(a.config().Models, config.ModelEntry{Model: "stub/text"})

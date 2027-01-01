@@ -51,6 +51,31 @@ func TestSaveConsoleStatePreservesUnknownFieldsLater(t *testing.T) {
 	}
 }
 
+func TestPromptModelMemoryFollowsAcceptedPicks(t *testing.T) {
+	a := multimodalApp(t)
+	home := a.config().Paths.Home
+	a.rememberModel("previous")
+	for _, text := range []string{"/model --once stub/eyes inspect", "/model missing inspect", "inspect"} {
+		if a.promptModelPick(text) != nil {
+			t.Fatalf("unexpected session pick for %q", text)
+		}
+	}
+	accept := a.promptModelPick("/model stub/eyes inspect")
+	if accept == nil || loadConsoleState(home).LastModel != "previous" {
+		t.Fatal("expected a pending model pick")
+	}
+	accept()
+	if got := loadConsoleState(home).LastModel; got != "stub/eyes" {
+		t.Fatalf("accepted model = %q", got)
+	}
+	late := a.promptModelPick("/model stub/eyes inspect")
+	a.rememberModel("newer")
+	late()
+	if got := loadConsoleState(home).LastModel; got != "newer" {
+		t.Fatalf("late response replaced a newer pick with %q", got)
+	}
+}
+
 func TestPickInitialModel(t *testing.T) {
 	cases := []struct {
 		name    string

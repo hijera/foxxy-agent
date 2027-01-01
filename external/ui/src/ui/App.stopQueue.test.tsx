@@ -2215,7 +2215,10 @@ describe("a send the server never took keeps the prompt and its images", () => {
     backend.override = (r) =>
       r.path === "/v1/models"
         ? json({
-            data: [{ id: "test-model", owned_by: "test", multimodal: true }],
+            data: [
+              { id: "test-model", owned_by: "test", multimodal: true },
+              { id: "text-model", owned_by: "test" },
+            ],
           })
         : models?.(r);
     await mount();
@@ -2240,6 +2243,45 @@ describe("a send the server never took keeps the prompt and its images", () => {
   }
   afterEach(() => {
     document.cookie = "foxxycode_llm_model=; Path=/; Max-Age=0";
+  });
+
+  test("a refused image draft stays with its chat when starting a new one", async () => {
+    backend.override = (r) =>
+      r.path === "/v1/responses"
+        ? json({ error: { message: "images refused" } }, 400)
+        : undefined;
+    const text = "/model text-model inspect";
+    await composeWithImages(text);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    await expectPromptBack(text);
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    expect(document.cookie).toContain("foxxycode_llm_model=test-model");
+    await navigate(A);
+    await expectPromptBack(text);
+  });
+
+  test("switching chats isolates unsent files and restores them on return", async () => {
+    await composeWithImages("private draft");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    fireEvent.change(composer(), { target: { value: "only text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    const request = backend.requests.find((r) => r.path === "/v1/responses")!;
+    expect(JSON.parse(String(request.init.body)).inline_files).toBeUndefined();
+    await navigate(A);
+    await expectPromptBack("private draft");
+  });
+
+  test("an accepted inline model pick becomes the new default", async () => {
+    await composeWithImages("/model text-model inspect");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(document.cookie).toContain("foxxycode_llm_model=text-model"),
+    );
   });
 
   test("requires delivery of images on an idle turn", async () => {

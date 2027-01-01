@@ -131,6 +131,8 @@ CLI_E2E_COLS=148 CHROME=/path/to/chromium python3 examples/cli/capture_tool_prog
 
 **Запоминание модели** - консоль считается отдельным интерфейсом. Выбор на уровне сессии (`/model`, окно выбора или `/model <id>` перед промптом) запоминается в `$FOXXYCODE_HOME/console-state.json` (`{"last_model": "..."}`), и каждая **новая** сессия (`/new`, новый запуск) начинает с этой модели, а не с `agent.model`. При самом первом использовании консоли, пока запомненного выбора нет, новая сессия начинает с первой по алфавиту настроенной модели. Открытые заново и возобновлённые сессии сохраняют модель из своего бандла, `--model` переопределяет модель только для одного запуска и не перезаписывает запомненную, а `foxxycode -p` всегда следует конфигурации.
 
+Если запрос содержит `/model <id>`, консоль запоминает выбор после принятия запроса в обработку или в очередь. При отказе модель по умолчанию для следующей сессии остаётся прежней.
+
 ![Консоль после /permissions bypass и цепочки /model --once и /reasoning --count=3 - bypass в футере и строка переопределений хода, в транскрипте ничего](../../assets/session-settings/session-settings-console-footer-dark.png)
 
 *После `/permissions bypass` и `/model stub/foxxycode-mini --once /reasoning high --count=3` в футере `bypass`, под моделью переопределения хода, в транскрипте ничего.*
@@ -424,4 +426,4 @@ foxxycode hooks untrust <file> [--cwd DIR]
 
 Модель отрисовки TUI и визуальный дизайн перенесены из [`pi-mono`](https://github.com/badlogic/pi-mono), а именно из `packages/tui` и интерактивного режима `packages/coding-agent` (MIT License, Copyright (c) 2025 Mario Zechner), коммит `b1efcf7d7`. Реализация на Go в `github.com/EvilFreelancer/coddy-agent/external/cli/tui` написана заново и независимо по документированному поведению.
 
-<!-- docsgen:source sha256=bf0ba148b52d2179 -->
+<!-- docsgen:source sha256=d0f3a671de6812c1 -->
