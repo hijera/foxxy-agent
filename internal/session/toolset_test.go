@@ -526,3 +526,33 @@ func TestReloadPublishesFallbackForRemovedModel(t *testing.T) {
 		t.Fatalf("settings %s/%s, ACP toolset %q", seen.Model, seen.Toolset, toolset)
 	}
 }
+
+func TestLastTemporaryChoiceWinsAcrossDurations(t *testing.T) {
+	line, err := session.ParseSettingsCommands("/toolset base /toolset lean --once /toolset default --count=2 /model vision --count=2 /toolset narrow --once ask")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.Session.Toolset == nil || *line.Session.Toolset != "base" || len(line.Turns) != 2 {
+		t.Fatalf("defaults or independent overrides lost: %+v", line)
+	}
+	for _, ch := range line.Turns {
+		if ch.Turns == 1 && ch.Toolset != nil && *ch.Toolset == "narrow" && ch.Model == nil {
+			continue
+		}
+		if ch.Turns == 2 && ch.Model != nil && *ch.Model == "vision" && ch.Toolset == nil {
+			continue
+		}
+		t.Fatalf("unexpected override: %+v", ch)
+	}
+}
+
+func TestLaterDefaultWinsOverTemporaryModel(t *testing.T) {
+	input := "/model vision --once /model plain inspect"
+	line, err := session.ParseSettingsCommands(input)
+	if err != nil || line.Session.Model == nil || *line.Session.Model != "plain" || line.Rest != "inspect" {
+		t.Fatalf("fixture %+v %v", line, err)
+	}
+	if got := session.PromptModelID("start", nil, input); got != "plain" {
+		t.Fatalf("last model plain, attachment preflight selected %q with %d temporary overrides", got, len(line.Turns))
+	}
+}

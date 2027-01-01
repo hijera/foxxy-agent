@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/docs"
 	"github.com/hijera/foxxycode-agent/internal/mcp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/rules"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/tools/shell"
@@ -42,10 +44,12 @@ type turnDone struct {
 	row  tui.Component
 	// images are that prompt's attachments, taken back with its text on the
 	// same refusal (queue.go).
-	images []acp.ImagePartRef
+	images     []acp.ImagePartRef
+	finishSend func() // transferred to the queue on session_busy
 	// menuAttempt is zero for a typed prompt. A menu prompt may be retried
 	// once if the turn it tried to join has already ended.
 	menuAttempt int
+	permission  promptPermission
 	// woken marks the turn a finished background task started: a busy
 	// refusal of it is the waker's to retry, not a failure to report.
 	woken bool
@@ -61,6 +65,10 @@ type App struct {
 	mgr   backend
 	// settingsVersion is the version of the last settings snapshot shown.
 	settingsVersion uint64
+	settingsTail    map[string]*settingsWrite // per-session writes and submissions waiting for them
+	permissionTail  map[string]*settingsWrite // independent of image delivery
+	permissionOrder map[string]*permissionOrder
+	resumingSubmit  bool // the UI is replaying a submission at its original place in the sequence
 	// The session goal (goal.go): the snapshot on screen and its version; the
 	// versions whose notice was handled already, so the copy of an update that
 	// arrives down a second stream is not printed twice; whether the running
@@ -83,6 +91,8 @@ type App struct {
 	completion *completionProvider
 	// configOpts is the last adopted session option set (model catalog).
 	configOpts []acp.ConfigOption
+	// Session model choices can be acknowledged out of order.
+	modelPickSeq, rememberedModelSeq uint64
 	// toolFullCache and toolFullPending back the async remote ctrl+o expand.
 	toolFullCache   map[string]string
 	toolFullPending map[string]bool
@@ -97,20 +107,24 @@ type App struct {
 	status *tui.Container
 	plan   *planWidget
 	// queue shows the follow-ups waiting for the running turn (queue.go).
-	queue                 *queueWidget
-	queuePreference       session.QueueMode
-	pendingQueueText      string
-	pendingQueueAlternate bool
+	queue                  *queueWidget
+	queuePreference        session.QueueMode
+	pendingQueuePermission promptPermission
+	pendingQueueText       string
+	pendingQueueAlternate  bool
+	alternateSubmit        *string
 	// pendingQueueImages ride with the message the first-use question is
 	// holding; draftImages wait with the editor for the next message to take
 	// them (queue.go).
 	pendingQueueImages []acp.ImagePartRef
 	draftImages        []acp.ImagePartRef
+	queueReturns
+	otherReturns map[string]queueReturns // outstanding take-backs in other sessions
 	// queueChoiceLine is the open question about the queue mode, removed from
 	// the transcript once the operator answers or dismisses it.
 	queueChoiceLine *statusLine
 	editorWrap      *tui.Container
-	editor          *tui.Editor
+	editor          *draftEditor
 	foot            *footer
 
 	// Local shell state (the `!!` prefix): the running command, its block, and
@@ -180,12 +194,9 @@ type App struct {
 
 	// wakesHeld remembers the wakes of other sessions the operator has been
 	// told about (background.go), so a held wake is announced once.
-	wakesHeld map[string]bool
-	reasoning string
-	// reasoningMu serializes backend updates without blocking the UI goroutine
-	// while an earlier update is in flight.
-	reasoningMu   sync.Mutex
-	reasoningTail chan struct{}
+	wakesHeld  map[string]bool
+	reasoning  string
+	imageSends map[string]*imageBatch // attachment requests preceding the next selection
 
 	// Provider usage on the status bar (usage.go): the reset timer, the
 	// notices already shown, the follow-up armed after a passed reset, and
@@ -222,6 +233,16 @@ type App struct {
 
 	mdTheme tui.MarkdownTheme
 
+	// Pictures pasted into the prompt (image_paste.go): how the clipboard is
+	// read and a picture marked up, whether one is on its way, and the
+	// pictures the [image #N] markers name.
+	imgIO           imageIO
+	imageBusy       bool
+	imageCancel     context.CancelFunc
+	imageGeneration uint64
+	pasted          map[int]pastedImage
+	pastedSeq       int
+
 	quitErr error
 }
 
@@ -233,6 +254,7 @@ func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal,
 		term:            term,
 		themeName:       themeName,
 		plain:           plain,
+		permissionOrder: make(map[string]*permissionOrder),
 		toolBoxes:       map[string]*toolBox{},
 		toolFullCache:   map[string]string{},
 		toolFullPending: map[string]bool{},
@@ -288,6 +310,13 @@ func (a *App) applyTheme(name string) {
 	a.mdTheme = markdownTheme(a.theme, !a.plain)
 }
 
+func (a *App) finishAlternateSubmit() {
+	if text := a.alternateSubmit; text != nil && a.editor.IsEmpty() {
+		a.alternateSubmit = nil
+		a.submitQueueChoice(*text, true)
+	}
+}
+
 func (a *App) buildTree() {
 	a.screen = tui.NewMainScreen(a.term)
 	a.screen.SetClearOnShrink(false)
@@ -298,16 +327,7 @@ func (a *App) buildTree() {
 	a.plan = newPlanWidget(a.theme)
 	a.queue = newQueueWidget(a.theme)
 	a.queuePreference = session.QueueMode(a.config().Agent.QueueMode)
-	a.editor = tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)
-	a.editor.OnSubmit = a.onSubmit
-	a.editor.OnAlternateSubmit = func(text string) bool {
-		if text == "" || (!a.turnActive && !a.remoteTurnActive) {
-			return false
-		}
-		a.submitQueueChoice(text, true)
-		return true
-	}
-	a.editor.OnChange = a.onEditorChange
+	a.editor = a.newDraftEditor()
 	a.editorWrap = &tui.Container{}
 	a.editorWrap.AddChild(a.editor)
 	a.foot = newFooter(a.theme, a.config().Paths.CWD)
@@ -437,22 +457,49 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 	return nil
 }
 
-func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
-	switched := id != a.sessionID
-	if switched {
-		a.remoteTurnActive, a.remoteActivityRevision = false, 0
-		a.queue.Reset()
-		a.resetGoal()
+// switchSession runs at the first change of id, including the early
+// switch before /resume starts replaying updates for the destination.
+func (a *App) switchSession(id string) {
+	if id == a.sessionID {
+		return
 	}
+	a.cancelImagePaste()
+	if a.queueChoicePending() {
+		// The message has left the editor but has no server copy yet.
+		// Capture marker-bound files before switching the paste namespace.
+		files := append(a.pendingQueueImages, a.imagePartsFor(a.pendingQueueText)...)
+		draft, _ := submittedDraft(a.pendingQueuePermission.current(a.pendingQueueText), files)
+		a.holdReturn(queueResult{text: draft, images: files})
+	}
+	a.draftImages, a.pendingQueueImages = nil, nil
+	a.configOpts = nil
+	a.settingsVersion = 0
+	a.saveReturns(a.sessionID, a.queueReturns)
+	a.queueReturns = queueReturns{}
+	if a.sessionID != "" && a.editor != nil {
+		a.editor.SetText("")
+	}
+	a.foot.SetSettings("", nil)
+	a.foot.SetToolset("")
+	a.pendingQueueText, a.pendingQueueAlternate = "", false
+	a.dismissQueueChoice()
+	a.remoteTurnActive, a.remoteActivityRevision = false, 0
+	a.queue.Reset()
+	a.resetGoal()
 	a.sessionID = id
-	if switched {
-		// The tasks on screen were the other session's, and so were the turn's clock
-		// and tokens. The next turn_progress the console hears restores both from the
-		// server's figures (applyTurnProgress), so nothing is lost by dropping them,
-		// and the line never pairs one session's clock with another's tokens.
-		a.resetTasks()
-		a.turnStartedAt, a.turnTokens = time.Time{}, 0
-	}
+	a.queueReturns = a.otherReturns[id]
+	delete(a.otherReturns, id)
+	a.restoreHeldReturn()
+	// The tasks on screen were the other session's, and so were the turn's clock
+	// and tokens. The next turn_progress the console hears restores both from the
+	// server's figures (applyTurnProgress), so nothing is lost by dropping them,
+	// and the line never pairs one session's clock with another's tokens.
+	a.resetTasks()
+	a.turnStartedAt, a.turnTokens = time.Time{}, 0
+}
+
+func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
+	a.switchSession(id)
 	a.reasoning = ""
 	if modes != nil {
 		a.modeID = modes.CurrentModeID
@@ -460,7 +507,11 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	}
 	a.configOpts = opts
 	permission := ""
+	toolset := ""
 	for _, opt := range opts {
+		if opt.ID == "toolset" {
+			toolset = opt.CurrentValue
+		}
 		if opt.ID == "model" {
 			a.modelID = opt.CurrentValue
 		}
@@ -474,10 +525,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 	// The footer names the permission mode of the session on screen, never
 	// the one of the session the console left (#362). What a session entered
 	// has changed for its next turns arrives with its next snapshot.
-	switch {
-	case switched:
-		a.foot.SetSettings(permission, nil)
-	case permission != "":
+	if permission != "" {
 		a.foot.SetPermission(permission)
 	}
 	if a.modelID == "" {
@@ -488,6 +536,7 @@ func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOpt
 		// same way the web composer does - the first configured row.
 		a.modelID = a.config().FirstModelID()
 	}
+	a.foot.SetToolset(toolset)
 	a.refreshFooterModel()
 	a.foot.SetSession("", a.modeID)
 }
@@ -766,12 +815,12 @@ func (a *App) handleGlobalKey(data []byte) bool {
 			if alternate {
 				mode = oppositeQueueMode(mode)
 			}
-			a.enqueuePromptParts(text, mode, true, images, 0)
+			a.queueAfterSettings(text, mode, true, images, 0, a.pendingQueuePermission)
 			return true
 		case "escape":
 			// The draft comes back ahead of anything typed since, the way
 			// restoreDraft returns a message the queue refused.
-			a.restoreDraft(a.pendingQueueText)
+			a.restoreDraft(a.pendingQueuePermission.current(a.pendingQueueText))
 			a.restoreDraftImages(a.pendingQueueImages)
 			a.pendingQueueText, a.pendingQueueAlternate, a.pendingQueueImages = "", false, nil
 			a.dismissQueueChoice()
@@ -798,17 +847,31 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		}
 		return false
 	case "ctrl+c":
-		if !a.editor.IsEmpty() || len(a.draftImages) > 0 {
+		if !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.imageBusy {
+			a.cancelImagePaste()
 			a.editor.SetText("")
 			a.draftImages = nil
+			a.restoreHeldReturn()
 			return true
+		}
+		if n := len(a.heldReturns); n > 0 {
+			// A server can return more files than fit even in an empty
+			// editor. Only consume the key if we recovered a message.
+			a.restoreHeldReturn()
+			if len(a.heldReturns) < n {
+				return true
+			}
 		}
 		if time.Since(a.lastCtrlC) < 2*time.Second {
 			a.requestQuit(nil)
 			return true
 		}
 		a.lastCtrlC = time.Now()
-		a.appendStatus(roleDim, "Press ctrl+c again to exit")
+		if len(a.heldReturns) > 0 {
+			a.appendStatus(roleWarning, "A returned message is still waiting. Press ctrl+c again to exit and discard it.")
+		} else {
+			a.appendStatus(roleDim, "Press ctrl+c again to exit")
+		}
 		return true
 	case "ctrl+d":
 		if a.editor.IsEmpty() {
@@ -831,6 +894,9 @@ func (a *App) handleGlobalKey(data []byte) bool {
 	case "ctrl+o":
 		a.toggleExpanded()
 		return true
+	case "ctrl+v", "alt+v":
+		a.pasteImage()
+		return true
 	case "ctrl+t":
 		a.toggleThinking()
 		return true
@@ -851,7 +917,13 @@ func (a *App) dispatchInput(data []byte) {
 	// The loop renders right after dispatch, so route to the focused
 	// component directly instead of the renderer's render-on-input helper.
 	if h, ok := a.screen.Focused().(tui.InputHandler); ok {
+		// Enter and Tab clear the editor before the submit callback finishes.
+		// Only restore after the whole key has been handled.
 		h.HandleInput(data)
+		// An attachment-only Tab clears an already empty editor, which
+		// need not fire OnChange. Finish the submission after the key.
+		a.finishAlternateSubmit()
+		a.restoreHeldReturn()
 	}
 }
 
@@ -922,7 +994,10 @@ func (a *App) onSubmit(text string) {
 	if strings.TrimSpace(text) == "" && len(a.draftImages) == 0 {
 		return
 	}
-	a.editor.AddToHistory(text)
+	a.cancelImagePaste()
+	// A literal number must never acquire a binding from a future paste.
+	history, _ := submittedDraft(text, a.imagePartsFor(text))
+	a.editor.AddToHistory(history)
 	if a.dispatchLocalShell(text) {
 		return
 	}
@@ -942,6 +1017,7 @@ func (a *App) submitPrompt(text string) {
 		return
 	}
 	if a.shellActive {
+		a.restoreDraft(text)
 		a.appendStatus(roleWarning, "A local command is running (escape to stop it)")
 		return
 	}
@@ -949,7 +1025,30 @@ func (a *App) submitPrompt(text string) {
 }
 
 func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int) {
-	row := newUserMessage(a.theme, text)
+	a.sendAfterSettings(text, images, menuAttempt, a.promptPermission(text))
+}
+
+func (a *App) sendAfterSettings(text string, images []acp.ImagePartRef, menuAttempt int, permission promptPermission) {
+	if a.waitForSettings(text, images, menuAttempt != 0, permission, func(body string, files []acp.ImagePartRef) {
+		if menuAttempt != 0 {
+			a.dispatchMenuPrompt(body, menuAttempt)
+		} else if a.turnActive || a.remoteTurnActive {
+			a.submitQueueChoiceParts(body, false, files)
+		} else if a.shellActive {
+			a.restoreDraft(body)
+			a.restoreDraftImages(files)
+		} else {
+			a.sendAfterSettings(body, files, 0, permission)
+		}
+	}) {
+		return
+	}
+	if a.rejectImages(text, images, false) {
+		return
+	}
+	a.holdPromptImages(text, images, 1)
+	images = append(images, a.imagePartsFor(text)...)
+	row := newUserMessage(a.theme, inertImageMarkers(text))
 	a.chat.AddChild(row)
 	// A goal command answers for itself in its turn (goal.go), so the notice
 	// of the change it makes is not printed a second time.
@@ -962,7 +1061,63 @@ func (a *App) sendPrompt(text string, images []acp.ImagePartRef, menuAttempt int
 		SessionID:  a.sessionID,
 		Prompt:     []acp.ContentBlock{{Type: "text", Text: text}},
 		ImageParts: images,
-	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv)}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt})
+	}, &session.PromptRunOpts{Lang: docs.TurnLangFromEnv(os.Getenv), RequirePictures: len(images) > 0}, nil, turnDone{text: text, row: row, images: images, menuAttempt: menuAttempt, permission: permission})
+}
+
+// A busy response hands the send back to the UI for queueing. Schedule
+// the next selection when the last send finishes, without keeping a worker
+// blocked on an action only the UI can take.
+type imageBatch struct {
+	mu      sync.Mutex
+	pending int
+	next    func()
+}
+
+func (b *imageBatch) finish() {
+	b.mu.Lock()
+	b.pending--
+	var next func()
+	if b.pending == 0 {
+		next, b.next = b.next, nil
+	}
+	b.mu.Unlock()
+	if next != nil {
+		next()
+	}
+}
+
+// Only one selection can claim a batch. It detaches it on the UI loop.
+func (b *imageBatch) after(next func()) {
+	if b != nil {
+		b.mu.Lock()
+		if b.pending > 0 {
+			b.next = next
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+	}
+	next()
+}
+
+// beginImageSend registers an attachment request on the UI loop. A later
+// selection waits until the backend has routed the request. Detach
+// the group at each selection so no later submission joins an earlier wait.
+func (a *App) beginImageSend(id string, files []acp.ImagePartRef) func() {
+	if len(files) == 0 {
+		return func() {}
+	}
+	if a.imageSends == nil {
+		a.imageSends = make(map[string]*imageBatch)
+	}
+	if a.imageSends[id] == nil {
+		a.imageSends[id] = new(imageBatch)
+	}
+	group := a.imageSends[id]
+	group.mu.Lock()
+	group.pending++
+	group.mu.Unlock()
+	return group.finish
 }
 
 // startTurnWorker runs one prompt on the manager and posts turnDone when it
@@ -986,17 +1141,41 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.turnSessionID = sessionID
 	result.sessionID = sessionID
 	result.woken = opts != nil && opts.BackgroundWake != nil
+	remember := a.promptModelPick(result.text)
+	finishSend := sync.OnceFunc(a.beginImageSend(sessionID, params.ImageParts))
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		res, err := a.mgr.HandleSessionPromptWithSender(a.workCtx, params, a.Sender(), opts)
+		accepted := sync.OnceFunc(func() {
+			if remember != nil {
+				a.postUI(remember)
+			}
+			finishSend()
+		})
+		updates := &sender{app: a, onResponse: accepted}
+		ctx := a.workCtx
+		if result.permission.order != nil {
+			ctx = remote.WithPermissionGuard(ctx, result.permission.current)
+			// Keep result.text as the original key for releasing image pins.
+			params.Prompt[0].Text = result.permission.current(result.text)
+		}
+		res, err := a.mgr.HandleSessionPromptWithSender(ctx, params, updates, opts)
+		if err == nil {
+			accepted()
+		}
 		if res != nil {
 			result.stop = string(res.StopReason)
 		}
 		result.err = err
+		if len(result.images) > 0 && errors.Is(err, remote.ErrSessionBusy) {
+			result.finishSend = finishSend
+		} else {
+			finishSend()
+		}
 		select {
 		case a.updatesCh <- updateMsg{sessionID: sessionID, update: result}:
 		case <-a.closed:
+			finishSend()
 		}
 		if done != nil {
 			done <- err
@@ -1090,28 +1269,28 @@ func (a *App) setModel(id string) {
 	// Remember the pick immediately: the next /new may arrive before the
 	// worker below finishes, so the console-state file must already say it.
 	a.rememberModel(id)
-	// A worker: the change is written to session.json, and JoinWorkers lets
-	// that write finish before the process exits.
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
+	a.orderSettings(sessionID, func() bool {
 		if _, err := a.mgr.HandleSessionSetConfigOption(context.Background(), acp.SessionSetConfigOptionParams{
 			SessionID: sessionID, ConfigID: "model", Value: id,
 		}); err != nil {
 			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: "model: " + err.Error()})
-			return
+			return false
 		}
 		// The new model may belong to another provider: the footer line
 		// follows it without waiting for the next turn. The backend answers
 		// from its cache when warm, so this costs no request most of the time.
 		if provider := usageProviderOf(id); provider != "" {
-			ctx, cancel := context.WithTimeout(a.workCtx, 30*time.Second)
-			defer cancel()
-			if u, err := a.mgr.ProviderUsageForSession(ctx, sessionID, provider, false); err == nil && u != nil {
-				_ = a.Sender().SendSessionUpdate(sessionID, *u)
-			}
+			// A quota lookup must not delay the next prompt.
+			a.workers.Go(func() {
+				ctx, cancel := context.WithTimeout(a.workCtx, 30*time.Second)
+				defer cancel()
+				if u, err := a.mgr.ProviderUsageForSession(ctx, sessionID, provider, false); err == nil && u != nil {
+					_ = a.Sender().SendSessionUpdate(sessionID, *u)
+				}
+			})
 		}
-	}()
+		return true
+	})
 }
 
 // statusErr is an internal update rendered as an error status line. Errors
@@ -1191,6 +1370,60 @@ func (a *App) currentReasoning() string {
 	return a.reasoning
 }
 
+// toolsetOption is the session's toolset option: read from the manager while
+// the session is in this process, so a preset added to the configuration is
+// there at once, else the one adopted from the server. Nil while there is no
+// preset to pick.
+func (a *App) toolsetOption() *acp.ConfigOption {
+	if a.mgr != nil {
+		if st := a.mgr.SessionByID(a.sessionID); st != nil {
+			if opt, ok := session.ToolsetOption(a.config(), st); ok {
+				return &opt
+			}
+			return nil
+		}
+	}
+	for i := range a.configOpts {
+		if a.configOpts[i].ID == "toolset" {
+			return &a.configOpts[i]
+		}
+	}
+	return nil
+}
+
+// openToolsetSelector is the /toolset picker: the presets of the
+// configuration and default, which offers every tool of the mode.
+func (a *App) openToolsetSelector() {
+	if a.busyWithLocalShell() {
+		return
+	}
+	opt := a.toolsetOption()
+	if opt == nil {
+		a.appendStatus(roleDim, "No toolsets are configured: add one under toolsets in config.yaml")
+		return
+	}
+	items := make([]tui.SelectItem, 0, len(opt.Options))
+	selected := 0
+	for i, o := range opt.Options {
+		items = append(items, tui.SelectItem{Value: o.Value, Label: tui.SanitizeText(o.Name), Description: o.Description})
+		if o.Value == opt.CurrentValue {
+			selected = i
+		}
+	}
+	sel := newSelectorModal(a.theme, "Select toolset", items, 10, a.screen.RequestRender)
+	sel.list.SetSelectedIndex(selected)
+	sel.OnDone = func(item *tui.SelectItem) {
+		a.closeModal()
+		if item == nil {
+			a.screen.RequestRender()
+			return
+		}
+		value := item.Value
+		a.applySettings(session.SettingsChange{Toolset: &value})
+	}
+	a.openModal(sel)
+}
+
 func (a *App) openReasoningSelector() {
 	if a.busyWithLocalShell() {
 		return
@@ -1228,18 +1461,7 @@ func (a *App) setReasoning(level string) {
 	}
 	sessionID := a.sessionID
 	levels := append([]string(nil), a.reasoningLevels()...)
-	a.reasoningMu.Lock()
-	previous := a.reasoningTail
-	done := make(chan struct{})
-	a.reasoningTail = done
-	a.reasoningMu.Unlock()
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
-		if previous != nil {
-			<-previous
-		}
-		defer close(done)
+	a.orderSettings(sessionID, func() bool {
 		if _, err := a.mgr.HandleSessionSetConfigOption(context.Background(), acp.SessionSetConfigOptionParams{
 			SessionID: sessionID, ConfigID: "reasoning", Value: level,
 		}); err != nil {
@@ -1248,8 +1470,10 @@ func (a *App) setReasoning(level string) {
 				message += "; Valid levels: " + strings.Join(levels, ", ")
 			}
 			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: message})
+			return false
 		}
-	}()
+		return true
+	})
 }
 
 func (a *App) toggleExpanded() {
@@ -1371,7 +1595,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 // the background because replay is synchronous).
 func (a *App) loadSession(ctx context.Context, id string) error {
 	a.resetTranscript()
-	a.sessionID = id
+	a.switchSession(id)
 	type loadResult struct {
 		err  error
 		mode string
@@ -1428,10 +1652,58 @@ func (a *App) loadSession(ctx context.Context, id string) error {
 	}
 }
 
+// The upstream editor uses the same OnChange for ordinary typing and a
+// history replacement. Only navigation that replaces the draft retires
+// the pending paste. Cursor movement and autocomplete keep it alive.
+type draftEditor struct {
+	*tui.Editor
+	replacing bool
+}
+
+func (a *App) newDraftEditor() *draftEditor {
+	e := &draftEditor{Editor: tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)}
+	e.OnSubmit = a.onSubmit
+	// The editor clears the input *after* accepting Tab, but *before*
+	// calling OnSubmit for Enter. Submit both from the cleared buffer so
+	// synchronous refusals can put the draft back.
+	e.OnAlternateSubmit = func(text string) bool {
+		if (text == "" && len(a.draftImages) == 0) || (!a.turnActive && !a.remoteTurnActive) {
+			return false
+		}
+		a.alternateSubmit = &text
+		return true
+	}
+	e.OnChange = func(text string) {
+		a.onEditorChange(text)
+		a.finishAlternateSubmit()
+	}
+	return e
+}
+
+func (e *draftEditor) HandleInput(data []byte) {
+	if key, ok := tui.ParseKey(data); ok && (key.String() == "up" || key.String() == "down") {
+		// History alone fires OnChange during vertical navigation, even
+		// when the recalled message happens to contain identical text.
+		e.replacing = true
+		defer func() { e.replacing = false }()
+	}
+	e.Editor.HandleInput(data)
+}
+
+func (e *draftEditor) SetText(text string) {
+	e.replacing = true
+	defer func() { e.replacing = false }()
+	e.Editor.SetText(text)
+}
+
 // onEditorChange tints the editor borders while the buffer holds a `!!`
 // command, so it is visible before enter that the text runs locally instead
 // of reaching the model (pi's bash-mode border).
 func (a *App) onEditorChange(string) {
+	// Clearing or replacing a draft also retires any paste begun for it.
+	if a.imageBusy && (a.editor.IsEmpty() || a.editor.replacing) {
+		a.cancelImagePaste()
+	}
 	// Read the buffer the way submit will deliver it - trimmed, with paste
 	// markers expanded - so the border promises exactly what enter will do:
 	// "  !!rm -rf x" and a collapsed paste starting with !! both run.
@@ -1538,7 +1810,12 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 		seen[it.Value] = true
 	}
 	for _, c := range session.SettingsCommands() {
-		if len(a.slashServer) == 0 && !seen[c.Name] {
+		// /toolset only while there is a preset to pick.
+		if c.Setting == session.SettingToolset && a.toolsetOption() == nil {
+			seen[c.Name] = true
+			continue
+		}
+		if (len(a.slashServer) == 0 || c.Setting == session.SettingToolset) && !seen[c.Name] {
 			items = append(items, tui.AutocompleteItem{Value: c.Name, Label: c.Name, Description: c.Description})
 			seen[c.Name] = true
 		}

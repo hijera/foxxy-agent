@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -111,7 +112,7 @@ func (q *queueWidget) Rows() []acp.QueuedMessage {
 const queuePreviewLimit = 96
 
 func queuePreview(text string) string {
-	one := strings.Join(strings.Fields(text), " ")
+	one := strings.Join(strings.Fields(inertImageMarkers(text)), " ")
 	if len([]rune(one)) <= queuePreviewLimit {
 		return one
 	}
@@ -136,9 +137,12 @@ func oppositeQueueMode(mode session.QueueMode) session.QueueMode {
 }
 
 func (a *App) submitQueueChoice(text string, alternate bool) {
+	a.submitQueueChoiceParts(text, alternate, a.takeDraftImages())
+}
+
+func (a *App) submitQueueChoiceParts(text string, alternate bool, images []acp.ImagePartRef) {
 	mode := a.queuePreference
 	if !session.ValidQueueMode(mode) {
-		images := a.takeDraftImages()
 		if a.queueChoicePending() {
 			// A second message while the choice is still open joins the first
 			// rather than replacing it: both wait for the same answer, and the
@@ -150,6 +154,7 @@ func (a *App) submitQueueChoice(text string, alternate bool) {
 			}
 			a.pendingQueueImages = append(a.pendingQueueImages, images...)
 		} else {
+			a.pendingQueuePermission = a.promptPermission(text)
 			a.pendingQueueImages = images
 		}
 		a.pendingQueueText, a.pendingQueueAlternate = text, alternate
@@ -162,7 +167,7 @@ func (a *App) submitQueueChoice(text string, alternate bool) {
 	if alternate {
 		mode = oppositeQueueMode(mode)
 	}
-	a.enqueuePromptWithMode(text, mode, false)
+	a.enqueuePromptParts(text, mode, false, images, 0)
 }
 
 // queueChoicePending reports whether the first-use question is still open: its
@@ -198,14 +203,18 @@ const maxMenuPromptAttempts = 2
 // would queue behind is already over, it is the next turn's prompt instead
 // (promptAfterTurn).
 func (a *App) submitMenuPrompt(text string) {
+	a.dispatchMenuPrompt(text, 1)
+}
+
+func (a *App) dispatchMenuPrompt(text string, attempt int) {
 	if a.turnActive || a.remoteTurnActive {
-		a.enqueuePromptParts(text, session.QueueModeAfterTurn, false, nil, 1)
+		a.enqueuePromptParts(text, session.QueueModeAfterTurn, false, nil, attempt)
 		return
 	}
 	if a.busyWithLocalShell() {
 		return
 	}
-	a.sendPrompt(text, nil, 1)
+	a.sendPrompt(text, nil, attempt)
 }
 
 // heldPrompt is a menu's prompt waiting for the end of the turn the console
@@ -251,43 +260,99 @@ func (a *App) flushPromptsAfterTurn() {
 // travel with the message rather than being named and dropped - a terminal
 // draft is text only, but the queue holds either.
 func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int) {
+	a.queueAfterSettings(text, mode, savePreference, images, menuAttempt, a.promptPermission(text))
+}
+
+func (a *App) queueAfterSettings(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, permission promptPermission) {
+	if a.waitForSettings(text, images, menuAttempt != 0, permission, func(body string, files []acp.ImagePartRef) {
+		if menuAttempt != 0 {
+			a.dispatchMenuPrompt(body, menuAttempt)
+		} else {
+			a.queueAfterSettings(body, mode, savePreference, files, 0, permission)
+		}
+	}) {
+		return
+	}
+	text = permission.current(text)
+	if a.rejectImages(text, images, true) {
+		return
+	}
+	// A typed message routed only by remote activity can start a prompt
+	// if the server says that turn has ended. A session_busy retry cannot.
+	var fallback *uint64
+	if menuAttempt == 0 && a.remoteURL != "" && a.remoteTurnActive && !a.turnActive {
+		revision := a.remoteActivityRevision
+		fallback = &revision
+	}
+	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil, permission, fallback)
+}
+
+// enqueueResolved also accepts a turn refused with session_busy. Its
+// images have already been resolved, so the retry must not append them again.
+func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func(), permission promptPermission, fallback *uint64) {
 	body := strings.TrimSpace(text)
 	if body == "" && len(images) == 0 {
 		return
 	}
 	sessionID, mgr, local := a.sessionID, a.mgr, a.remoteURL == ""
 	preferred := a.queuePreference
+	remember := a.promptModelPick(body)
+	_, independent := submittedDraft(body, images)
+	a.holdPromptImages(body, independent, 1)
+	if finishSend == nil {
+		finishSend = a.beginImageSend(sessionID, images)
+	}
 	a.runQueueRequest(sessionID, func() queueResult {
+		defer finishSend()
 		if savePreference {
 			if writer, ok := mgr.(interface{ SetQueueModePreference(session.QueueMode) error }); ok {
 				if err := writer.SetQueueModePreference(preferred); err != nil {
-					return queueResult{action: "enqueue", text: body, images: images, err: fmt.Errorf("save queue preference: %w", err)}
+					return queueResult{action: "enqueue", text: body, permission: permission, images: images, err: fmt.Errorf("save queue preference: %w", err)}
 				}
 			}
 		}
+		ctx := context.Background()
+		if permission.order != nil {
+			ctx = remote.WithPermissionGuard(ctx, permission.current)
+		}
+		outbound := permission.current(body)
 		// Settings commands at the start apply at once and never reach the
 		// model; only the rest waits for the turn (session.EnqueueFollowUp).
 		var queued bool
+		var notice string
 		var message session.QueuedMessage
 		var err error
 		if withLocale, ok := mgr.(interface {
 			EnqueueFollowUpWithLocale(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef, string) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, _, err = withLocale.EnqueueFollowUpWithLocale(context.Background(), sessionID, body, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
+			message, queued, notice, err = withLocale.EnqueueFollowUpWithLocale(ctx, sessionID, outbound, "console", mode, images, docs.TurnLangFromEnv(os.Getenv))
 		} else if withMode, ok := mgr.(interface {
 			EnqueueFollowUpWithMode(context.Context, string, string, string, session.QueueMode, []acp.ImagePartRef) (session.QueuedMessage, bool, string, error)
 		}); ok {
-			message, queued, _, err = withMode.EnqueueFollowUpWithMode(context.Background(), sessionID, body, "console", mode, images)
+			message, queued, _, err = withMode.EnqueueFollowUpWithMode(ctx, sessionID, outbound, "console", mode, images)
 		} else {
-			message, queued, _, err = mgr.EnqueueFollowUp(context.Background(), sessionID, body, "console")
+			message, queued, _, err = mgr.EnqueueFollowUp(ctx, sessionID, outbound, "console")
 		}
 		if err != nil {
-			return queueResult{action: "enqueue", text: body, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
+			return queueResult{
+				action: "enqueue", text: body, permission: permission, images: images, menuAttempt: menuAttempt,
+				fallbackRevision: fallback,
+				err:              fmt.Errorf("could not queue the message: %w", err),
+			}
+		}
+		if remember != nil {
+			// Local queue work already runs on the UI loop. Posting to its
+			// own channel could block the only reader when the buffer fills.
+			if local {
+				remember()
+			} else {
+				a.postUI(remember)
+			}
 		}
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a
 			// session_settings update, and the images come back to the draft.
-			return queueResult{action: "settings", text: body, images: images}
+			return queueResult{action: "settings", text: body, images: images, notice: notice}
 		}
 		// Remote rows arrive as versioned backend updates; the in-process
 		// queue is read back here, as the enqueue itself used to answer.
@@ -295,7 +360,7 @@ func (a *App) enqueuePromptParts(text string, mode session.QueueMode, savePrefer
 		if local {
 			rows, _ = mgr.QueuedTurnMessages(sessionID)
 		}
-		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows}
+		return queueResult{action: "enqueue", text: body, messageID: message.ID, rows: rows, notice: notice, images: images}
 	})
 }
 
@@ -328,16 +393,20 @@ func (a *App) dispatchQueueCommand(args string) {
 }
 
 type queueResult struct {
+	notice    string
 	action    string
 	text      string
 	messageID string
 	// images are the attachments of the message the action is about: what it
 	// brought, or what comes back to the draft with its text.
-	images []acp.ImagePartRef
-	rows   []session.QueuedMessage
-	err    error
+	images   []acp.ImagePartRef
+	reserved imageBudget
+	rows     []session.QueuedMessage
+	err      error
 	// menuAttempt is zero for a typed prompt.
-	menuAttempt int
+	menuAttempt      int
+	permission       promptPermission
+	fallbackRevision *uint64
 }
 
 // Only remote queue operations involve network I/O. Their rows arrive as
@@ -360,7 +429,49 @@ func (a *App) refreshRemoteControls() {
 	}
 }
 
+// A successful DELETE reply may be the only copy of a message. Keep the
+// reservation and any unclaimed replies with their originating session.
+type queueReturns struct {
+	imagePins       map[string]int
+	sendingImages   imageBudget // independent files until admission is confirmed
+	returningImages imageBudget
+	heldReturns     []session.QueuedMessage
+}
+
+func (r *queueReturns) finishDrop(cost imageBudget) {
+	r.returningImages.count = max(0, r.returningImages.count-cost.count)
+	r.returningImages.bytes = max(0, r.returningImages.bytes-cost.bytes)
+}
+
+func (a *App) saveReturns(id string, r queueReturns) {
+	if len(r.heldReturns) == 0 && r.returningImages == (imageBudget{}) && r.sendingImages == (imageBudget{}) && len(r.imagePins) == 0 {
+		delete(a.otherReturns, id)
+		return
+	}
+	if a.otherReturns == nil {
+		a.otherReturns = make(map[string]queueReturns)
+	}
+	a.otherReturns[id] = r
+}
+
+func (r *queueReturns) holdReturn(u queueResult) {
+	r.heldReturns = append(r.heldReturns, session.QueuedMessage{ID: u.messageID, Text: u.text, ImageParts: u.images})
+}
+
 func (a *App) applyQueueResult(u queueResult) {
+	defer a.restoreHeldReturn()
+	if u.action == "drop" {
+		a.finishDrop(u.reserved)
+	}
+	var draft string
+	var independent []acp.ImagePartRef
+	if u.action == "enqueue" || u.action == "settings" {
+		draft, independent = submittedDraft(u.permission.current(u.text), u.images)
+		a.holdPromptImages(u.text, independent, -1)
+	}
+	if u.notice != "" && a.remoteURL != "" {
+		a.appendStatus(roleWarning, u.notice)
+	}
 	if u.err != nil && u.action == "enqueue" && u.menuAttempt > 0 && isNoActiveTurn(u.err) {
 		// The turn ended between the menu and the enqueue: the prompt runs
 		// as the next turn, as if picked a moment later.
@@ -374,11 +485,19 @@ func (a *App) applyQueueResult(u queueResult) {
 	}
 	if u.err != nil {
 		if u.action == "enqueue" && u.menuAttempt == 0 {
-			a.restoreDraft(u.text)
-			a.draftImages = append(u.images, a.draftImages...)
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
+			// A definitive refusal means the server did not take this message.
+			// Never supersede a newer active turn or an in-flight local send.
+			if u.fallbackRevision != nil && errors.Is(u.err, session.ErrNoActiveTurn) &&
+				!a.turnActive && !a.switching && !a.shellActive &&
+				(!a.remoteTurnActive || a.remoteActivityRevision == *u.fallbackRevision) {
+				a.remoteTurnActive = false
+				a.sendAfterSettings(draft, independent, 0, u.permission)
+				return
+			}
+			a.restoreRefusedDraft(draft, u.images, independent)
 		}
 		a.appendStatus(roleWarning, u.err.Error())
 		return
@@ -386,7 +505,11 @@ func (a *App) applyQueueResult(u queueResult) {
 	// A text that was only settings commands queued nothing: the notice
 	// arrives as a session_settings update, and the queue is what it was.
 	if u.action == "settings" {
-		a.draftImages = append(u.images, a.draftImages...)
+		a.draftImages = append(independent, a.draftImages...)
+		return
+	}
+	if u.action == "prepareDrop" {
+		a.startQueueDrop(a.sessionID, u.rows[0])
 		return
 	}
 	if a.remoteURL == "" && u.action != "list" {
@@ -418,10 +541,87 @@ func (a *App) applyQueueResult(u queueResult) {
 		// the way the browser's cross gives it back - taking a message back is
 		// how it gets edited. Its images wait with the draft for the next
 		// message, named on screen because a terminal shows no chips.
-		a.restoreDraft(u.text)
-		a.restoreDraftImages(u.images)
-		a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(u.text))
+		if !a.reserveImageRoom(imageCost(u.images), u.messageID) {
+			// DELETE already committed. Keep the unbound reply separate from
+			// the editor until it fits, without evicting the operator's draft.
+			a.holdReturn(u)
+			a.appendStatus(roleWarning, "The server returned more files than announced. Send or clear the draft to recover the message in this session.")
+			return
+		}
+		a.restoreTakenMessage(u.text, u.images)
 	}
+}
+
+// After a round trip through another session even a pinned image can
+// have left the paste cache. The request still owns the original bytes.
+func (a *App) restoreRefusedDraft(draft string, files, independent []acp.ImagePartRef) {
+	for _, file := range files {
+		if file.Marker == 0 {
+			continue
+		}
+		if img, ok := a.pasted[file.Marker]; ok && img.sessionID == a.sessionID && img.dataURL == file.DataURL && img.name == file.Name {
+			continue
+		}
+		if !a.reserveImageRoom(imageCost(files), "") {
+			a.holdReturn(queueResult{text: draft, images: files})
+			a.appendStatus(roleWarning, "Send or clear the current draft to recover the refused message.")
+			return
+		}
+		draft, independent = a.restoreQueueImages(draft, files)
+		break
+	}
+	a.restoreDraft(draft)
+	a.restoreDraftImages(independent)
+}
+
+// Preserve replies that arrive while another session is on screen.
+func (a *App) inactiveQueueResult(id string, u queueResult) {
+	r := a.otherReturns[id]
+	switch u.action {
+	case "prepareDrop":
+		a.startQueueDrop(id, u.rows[0])
+		return
+	case "drop":
+		r.finishDrop(u.reserved)
+		if u.err == nil {
+			r.holdReturn(u)
+		}
+	case "enqueue", "settings":
+		draft, independent := submittedDraft(u.permission.current(u.text), u.images)
+		r.holdPromptImages(u.text, independent, -1)
+		if u.err != nil && u.menuAttempt == 0 {
+			u.text = draft
+			r.holdReturn(u)
+		} else if u.action == "settings" && len(independent) > 0 {
+			r.holdReturn(queueResult{images: independent})
+		}
+	default:
+		return
+	}
+	a.saveReturns(id, r)
+}
+
+func (a *App) restoreTakenMessage(body string, files []acp.ImagePartRef) {
+	text, independent := a.restoreQueueImages(body, files)
+	a.restoreDraft(text)
+	a.restoreDraftImages(independent)
+	a.appendStatus(roleDim, "Taken back into the input: "+queuePreview(text))
+}
+
+// A late reply must never attach its files to a different draft.
+func (a *App) restoreHeldReturn() {
+	if len(a.heldReturns) == 0 || !a.editor.IsEmpty() || len(a.draftImages) > 0 || a.queueChoicePending() || a.imageBusy {
+		return
+	}
+	// The row is already charged to the global budget. Moving it to the
+	// editor transfers ownership without reserving the same files twice.
+	row := a.heldReturns[0]
+	if !a.reserveImageRoom(imageBudget{}, row.ID) {
+		return
+	}
+	a.heldReturns[0] = session.QueuedMessage{}
+	a.heldReturns = a.heldReturns[1:]
+	a.restoreTakenMessage(row.Text, row.ImageParts)
 }
 
 // restoreDraftImages holds the images of a taken-back message for the next
@@ -483,6 +683,38 @@ func takeBackQueuedTurnMessage(mgr backend, sessionID string, row session.Queued
 	return row, left, err
 }
 
+// Reserve room on the UI goroutine between listing the queue and removing
+// the row. Other drops and pastes must respect it until DELETE answers.
+func (a *App) startQueueDrop(sid string, row session.QueuedMessage) {
+	r := &a.queueReturns
+	if sid != a.sessionID {
+		inactive := a.otherReturns[sid]
+		r = &inactive
+	}
+	cost := imageCost(row.ImageParts)
+	dropping := row.ID
+	if sid != a.sessionID {
+		dropping = ""
+	}
+	if len(r.heldReturns) > 0 || !a.reserveImageRoom(cost, dropping) {
+		a.appendStatus(roleWarning, "Message still queued. Taking it back would exceed 32 pictures or 96 MiB. Send or clear the current draft first.")
+		return
+	}
+	r.returningImages.count += cost.count
+	r.returningImages.bytes += cost.bytes
+	if sid != a.sessionID {
+		a.saveReturns(sid, *r)
+	}
+	mgr := a.mgr
+	a.runQueueRequest(sid, func() queueResult {
+		taken, left, err := takeBackQueuedTurnMessage(mgr, sid, row)
+		if err != nil {
+			err = fmt.Errorf("could not drop that message: %w", err)
+		}
+		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID, reserved: cost, err: err}
+	})
+}
+
 func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 	switch {
 	case arg == "" || arg == "list":
@@ -506,11 +738,7 @@ func runQueueCommand(mgr backend, sessionID, arg string) queueResult {
 		if _, err := fmt.Sscanf(rest, "%d", &idx); err != nil || idx < 1 || idx > len(rows) {
 			return queueResult{err: fmt.Errorf("Usage: /queue drop <1..%d>", len(rows))}
 		}
-		taken, left, err := takeBackQueuedTurnMessage(mgr, sessionID, rows[idx-1])
-		if err != nil {
-			return queueResult{err: fmt.Errorf("could not drop that message: %w", err)}
-		}
-		return queueResult{action: "drop", rows: left, text: taken.Text, images: taken.ImageParts, messageID: taken.ID}
+		return queueResult{action: "prepareDrop", rows: rows[idx-1 : idx]}
 	case queueVerb(arg) == "mode":
 		var idx int
 		var rawMode string

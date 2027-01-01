@@ -34,6 +34,30 @@ type errorReply struct {
 func replyForError(err error) errorReply {
 	e := map[string]any{"message": err.Error()}
 	reply := errorReply{status: http.StatusInternalServerError, body: map[string]any{"error": e}}
+	if errors.Is(err, session.ErrPicturePlanRefused) {
+		reply.status = http.StatusBadRequest
+		e["code"] = "picture_plan_refused"
+		return reply
+	}
+	if errors.Is(err, session.ErrInvalidPictureSettings) {
+		reply.status = http.StatusBadRequest
+		e["code"] = "invalid_picture_settings"
+		return reply
+	}
+	if errors.Is(err, session.ErrSettingsChanged) {
+		reply.status = http.StatusConflict
+		e["code"] = "settings_changed"
+		return reply
+	}
+	if errors.Is(err, session.ErrModelRefusesFiles) {
+		reply.status = http.StatusBadRequest
+		e["code"] = "model_not_multimodal"
+		return reply
+	}
+	if errors.Is(err, session.ErrAttachmentSave) {
+		e["code"] = "attachment_save_failed"
+		return reply
+	}
 	if errors.Is(err, session.ErrSessionGone) {
 		reply.status = http.StatusNotFound
 		e["message"] = "session not found"

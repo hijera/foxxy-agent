@@ -578,6 +578,26 @@ why?
 
 This works in a private chat and in a group alike, for a reply to the bot's own answer and for a reply to somebody else's message (in a group, together with a mention of the bot). A mention alone under a reply asks the agent to deal with the quoted message. The quote is part of the user message, so the transcript in the web UI reads the way the chat did; a settings command is never quoted. The model is told about the convention for each turn ([What the messenger needs](#what-the-messenger-needs-and-where-it-is-said)).
 
+Photos and documents can start a turn on a multimodal model. A caption
+such as `/model --once vision/model describe` selects the model for that
+message. A photo with only `/plan --once` in its caption uses Plan for that
+photo. Telegram albums keep the position of the first item in a shared chat.
+A reply on one item and a caption on another reach the same turn.
+If any caption contains a command addressed to another bot, the bot skips
+the entire album before downloading any files.
+
+Send at most 20 MiB per file and 40 MiB per album. The bot processes up to
+two turns with attachments at once. It downloads files directly from the
+configured Bot API server. Redirects and paths on that server's local disk
+are unsupported.
+
+The bot checks the model again when the turn starts. If it can no longer
+read pictures, the bot asks you to choose another model. The session keeps
+the original files. The model can receive up to 20 pictures, with a limit of
+5 MiB of base64 per picture and 20 MiB in total including data URL headers.
+The bot sends smaller PNG copies when needed. If it cannot prepare a copy,
+it asks you to send fewer or smaller pictures.
+
 ### Group chats
 
 A group is where many people talk, so the bot **only responds** when explicitly addressed:

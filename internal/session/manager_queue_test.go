@@ -2,8 +2,11 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -517,7 +520,7 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 		doRefuse := refuse && idx > 0
 		mu.Unlock()
 		if idx == 0 {
-			if _, _, err := mgr.EnqueueTurnMessageWithMode(sid, "deferred", session.QueueModeAfterTurn, nil); err != nil {
+			if _, _, err := mgr.EnqueueTurnMessageWithMode(sid, "deferred", session.QueueModeAfterTurn, []acp.ImagePartRef{{Name: "shot.txt", DataURL: "data:text/plain;base64,QQ=="}}); err != nil {
 				t.Error(err)
 			}
 			st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text})
@@ -529,9 +532,17 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: text})
 		return string(acp.StopReasonEndTurn), nil
 	}
-	mgr, sid = newQueueManagerWith(t, run)
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	mgr = session.NewManager(cfg, noopSender{}, run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid = res.SessionID
 
-	_, err := mgr.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "start"}}})
+	_, err = mgr.HandleSessionPrompt(context.Background(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "start"}}})
 	if err == nil || !strings.Contains(err.Error(), "prompt rejected by hook") {
 		t.Fatalf("HandleSessionPrompt = %v, want the hook's refusal", err)
 	}
@@ -542,6 +553,16 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 	if err != nil || len(rows) != 1 || rows[0].Text != "deferred" || rows[0].Mode != session.QueueModeAfterTurn {
 		t.Fatalf("queued after the refusal = %+v, %v; want the deferred message back", rows, err)
 	}
+
+	assets := session.AssetsPath(mgr.SessionByID(sid).GetPersistedSessionDir())
+	checkFiles := func(want int) {
+		t.Helper()
+		files, err := filepath.Glob(filepath.Join(assets, "shot*.txt"))
+		if err != nil || len(files) != want {
+			t.Fatalf("want %d saved attachments, got %v, %v", want, files, err)
+		}
+	}
+	checkFiles(0)
 
 	// It is still the next turn's to read, once its own prompt has been answered.
 	mu.Lock()
@@ -556,6 +577,7 @@ func TestAHookRefusalBeforeThePromptIsReadKeepsTheDeferredMessageQueued(t *testi
 	if rows, err := mgr.QueuedTurnMessages(sid); err != nil || len(rows) != 0 {
 		t.Fatalf("queued after the next turn = %+v, %v; it was read", rows, err)
 	}
+	checkFiles(1)
 }
 
 // seenPrompts is the run texts recorded so far, for the test above.
@@ -738,5 +760,118 @@ func TestQueueObserversSeeEveryChangeOfAnyClient(t *testing.T) {
 	}
 	if !sawDrain {
 		t.Fatalf("observers never saw the queue emptied after it was read: %+v", seen)
+	}
+}
+
+func TestFailedQueuedSaveKeepsOriginal(t *testing.T) {
+	r := &imageProbeRunner{}
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	file := acp.ImagePartRef{Name: "shot.png", Marker: 7, DataURL: "data:image/png;base64,AAAA"}
+	mgr := session.NewManager(cfg, noopSender{}, r.run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := res.SessionID
+	r.onRun = func(idx int) {
+		if idx != 0 {
+			return
+		}
+		home := mgr.SessionByID(sid).GetPersistedSessionDir()
+		if err := os.Rename(session.AssetsPath(home), filepath.Join(home, "assets-original")); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.WriteFile(session.AssetsPath(home), []byte("file instead of assets directory"), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _, err := mgr.EnqueueTurnMessageWithMode(sid, "inspect [image #7]", session.QueueModeAfterTurn, []acp.ImagePartRef{file})
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	_, err = mgr.HandleSessionPrompt(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: []acp.ContentBlock{{Type: "text", Text: "begin"}}})
+	if !errors.Is(err, session.ErrQueuedAttachmentSave) {
+		t.Fatalf("turn returned %v", err)
+	}
+	prompts, files := r.seen()
+	rows, err := mgr.QueuedTurnMessages(sid)
+	if err != nil || len(prompts) != 1 || len(files) != 0 || len(rows) != 1 || rows[0].Mode != session.QueueModeAfterTurn {
+		t.Fatalf("prompts=%v, sent=%d, queued=%+v, err=%v", prompts, len(files), rows, err)
+	}
+	got, left, err := mgr.TakeBackQueuedTurnMessage(sid, rows[0].ID)
+	if err != nil || len(left) != 0 || got.Text != "inspect [image #7]" || len(got.ImageParts) != 1 || got.ImageParts[0] != file {
+		t.Fatalf("take-back lost the draft: %+v, %v", got, err)
+	}
+}
+
+func TestQueueCapacityReturnsWhenPromptIsRead(t *testing.T) {
+	run := 0
+	mgr, sid := newQueueManagerWith(t, func(_ context.Context, st *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		run++
+		if run == 2 {
+			for i := 1; i < session.MaxQueuedMessages; i++ {
+				if _, err := st.EnqueueMessage("next"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.EnqueueMessage("too early"); !errors.Is(err, session.ErrQueueFull) {
+				t.Fatalf("before reading the prompt: %v", err)
+			}
+		}
+		st.AddMessage(llm.Message{Role: llm.RoleUser, Content: "read"})
+		if run == 1 {
+			if _, err := st.EnqueueMessageWithMode("follow up", session.QueueModeAfterTurn, nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := st.EnqueueMessage("last"); err != nil {
+				t.Fatalf("after reading the prompt: %v", err)
+			}
+			st.ClearQueuedMessages()
+		}
+		return string(acp.StopReasonEndTurn), nil
+	})
+	_, err := mgr.HandleSessionPrompt(t.Context(), acp.SessionPromptParams{SessionID: sid, Prompt: promptText("start")})
+	if err != nil || run != 2 {
+		t.Fatalf("runs=%d, err=%v", run, err)
+	}
+}
+
+func TestRejectedPicturesLeaveLocalSettingsAlone(t *testing.T) {
+	r := &imageProbeRunner{}
+	cfg := testConfig()
+	cfg.Models[0].Multimodal = true
+	dir := t.TempDir()
+	mgr := session.NewManager(cfg, noopSender{}, r.run, slog.Default(), dir, &session.FileStore{Root: filepath.Join(dir, "sessions")})
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(res.SessionID)
+	mode := st.GetMode()
+	files := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+	for i := range files {
+		files[i] = acp.ImagePartRef{Name: "shot.png", DataURL: "data:image/png;base64,AAAA"}
+	}
+	_, err = mgr.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{SessionID: res.SessionID, Prompt: promptText("/ask\ninspect"), ImageParts: files}, noopSender{}, &session.PromptRunOpts{RequirePictures: true})
+	if !errors.Is(err, session.ErrPictureBudget) {
+		t.Fatalf("refusal: %v", err)
+	}
+	if prompts, _ := r.seen(); len(prompts) != 0 || st.GetMode() != mode {
+		t.Fatalf("runs=%d, mode=%s", len(prompts), st.GetMode())
+	}
+	// A new session already has an empty thumbnails directory.
+	err = filepath.WalkDir(session.AssetsPath(st.GetPersistedSessionDir()), func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			t.Errorf("refused upload wrote %s", path)
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
 }

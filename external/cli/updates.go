@@ -22,6 +22,11 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		u()
 		return
 	case turnDone:
+		defer func() {
+			if u.finishSend != nil {
+				u.finishSend()
+			}
+		}()
 		// The turn belongs to the session that started it; clear the running
 		// flag even when the UI has already switched sessions (/new, /resume),
 		// otherwise the editor would refuse prompts forever.
@@ -60,10 +65,28 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				fn()
 			}
 		}
+		refused := (!u.woken && u.menuAttempt == 0 && errors.Is(u.err, session.ErrSessionTurnBusy)) ||
+			errors.Is(u.err, session.ErrPicturePlanRefused) || remote.ImagesRefused(u.err) || errors.Is(u.err, session.ErrInvalidPictureSettings) ||
+			errors.Is(u.err, session.ErrSettingsChanged) || errors.Is(u.err, session.ErrPictureBudget) || errors.Is(u.err, session.ErrModelRefusesFiles) ||
+			errors.Is(u.err, session.ErrAttachmentSave) || errors.Is(u.err, session.ErrInvalidInlineFile)
 		if u.sessionID != a.sessionID {
+			r := a.otherReturns[u.sessionID]
+			draft, independent := submittedDraft(u.permission.current(u.text), u.images)
+			r.holdPromptImages(u.text, independent, -1)
+			if refused || (u.menuAttempt == 0 && !u.woken && errors.Is(u.err, remote.ErrSessionBusy)) {
+				r.holdReturn(queueResult{text: draft, images: u.images})
+			}
+			a.saveReturns(u.sessionID, r)
 			return
 		}
 		a.curAssistant = nil
+		defer a.restoreHeldReturn()
+		draft, independent := submittedDraft(u.permission.current(u.text), u.images)
+		a.holdPromptImages(u.text, independent, -1)
+		if refused {
+			a.chat.RemoveChild(u.row)
+			a.restoreRefusedDraft(draft, u.images, independent)
+		}
 		if errors.Is(u.err, remote.ErrSessionBusy) {
 			// The server answered 409 session_busy: a turn this console had not
 			// heard of yet owns the session (another client, or another process
@@ -75,8 +98,12 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				a.enqueuePromptParts(u.text, session.QueueModeAfterTurn, false, nil, u.menuAttempt)
 				return
 			}
+			if a.rejectImages(draft, independent, true) {
+				return
+			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueuePromptParts(u.text, session.QueueModeSteer, false, u.images, 0)
+			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend, u.permission, nil)
+			u.finishSend = nil
 			return
 		}
 		if u.woken && errors.Is(u.err, session.ErrSessionTurnBusy) {
@@ -199,14 +226,23 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		return
 	}
 
-	// Stale updates from abandoned sessions are dropped.
-	if msg.sessionID != "" && a.sessionID != "" && msg.sessionID != a.sessionID {
-		return
+	if msg.sessionID != "" && msg.sessionID != a.sessionID {
+		if u, ok := msg.update.(queueResult); ok {
+			a.inactiveQueueResult(msg.sessionID, u)
+			return
+		}
+		if a.sessionID != "" {
+			return
+		}
 	}
 
 	switch u := msg.update.(type) {
 	case remote.QueueControlUpdate:
 		a.queue.ApplyControl(u)
+	case remote.SettingsRefresh:
+		if snap, err := a.mgr.SessionSettings(a.sessionID); err == nil {
+			a.adoptSettingsSnapshot(snap)
+		}
 	case remote.ActivityUpdate:
 		if u.Revision >= a.remoteActivityRevision {
 			a.remoteActivityRevision = u.Revision
@@ -391,8 +427,9 @@ func (a *App) applyMessageChunk(u acp.MessageChunkUpdate) {
 		// deferred one that starts a prompt of its own (live submissions echo
 		// locally). The content is the message as the model got it: what a
 		// person reads is the text with its attachments collapsed to the
-		// mentions that brought them.
-		if text := session.UserMessageDisplayText(u.Content.Text); text != "" {
+		// mentions that brought them, and the files it was sent with named
+		// as [image #N] or [file: name] (session.UserMessageText).
+		if text := session.UserMessageText(u.Content.Text); text != "" {
 			a.chat.AddChild(newUserMessage(a.theme, text))
 			a.curAssistant = nil
 		}

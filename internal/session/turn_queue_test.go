@@ -3,12 +3,15 @@ package session
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
 // A queue that was never opened belongs to no turn, so it refuses rather than
@@ -639,5 +642,177 @@ func TestQueuedAttachmentLaterSuccessReplacesFailure(t *testing.T) {
 	out = claimQueuedAttachment(out, claimed, "url|https://example.com", failed)
 	if len(out) != 1 || out[0].Resource.Text != prefixed.Resource.Text {
 		t.Fatalf("successful text with the old marker prefix was replaced: %+v", out)
+	}
+}
+
+func TestSteerBatchesRespectModelPictureBudget(t *testing.T) {
+	for _, midTurn := range []bool{false, true} {
+		st := &State{}
+		st.OpenMessageQueue()
+		pictures := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+		for i := range pictures {
+			pictures[i].DataURL = "data:image/png;base64,AAAA"
+		}
+		if _, err := st.EnqueueMessageWithMode("too many", QueueModeSteer, pictures); !errors.Is(err, ErrPictureBudget) || len(st.QueuedMessages()) != 0 {
+			t.Fatalf("oversized message admitted: %v", err)
+		}
+		for _, files := range [][]acp.ImagePartRef{pictures[1:], pictures[:1]} {
+			if _, err := st.EnqueueMessageWithMode("batch", QueueModeSteer, files); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var first []QueuedMessage
+		if midTurn {
+			first = st.TakeQueuedMessages()
+		} else {
+			first, _ = st.TakeQueuedMessagesOrClose()
+		}
+		if len(first) != 1 || len(first[0].ImageParts) != llm.MaxRequestPictures || len(st.QueuedMessages()) != 1 {
+			t.Fatal("steer consumed more than one request's pictures")
+		}
+		if next := st.TakeQueuedMessages(); len(next) != 1 || len(next[0].ImageParts) != 1 {
+			t.Fatal("lost the next batch")
+		}
+	}
+}
+
+func TestQueueReasoningValidatedUnderSettingsLock(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		Providers: []config.ProviderConfig{{Name: "p1", Type: "openai"}},
+		Models: []config.ModelEntry{
+			{Model: "p1/gpt-5", ReasoningDefault: "medium"},
+			{Model: "p1/gpt-4o"},
+		},
+		Agent: config.Agent{Model: "p1/gpt-5"},
+		Paths: config.Paths{Home: root, CWD: root},
+	}
+	m := NewManager(cfg, nil, nil, slog.Default(), root, nil)
+	res, err := m.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := m.SessionByID(res.SessionID)
+	st.OpenMessageQueue()
+	st.settingsWriteMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.EnqueueFollowUpWithLocale(t.Context(), res.SessionID, "/reasoning high\ninspect", "web", QueueModeSteer, nil, "en")
+		result <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st.queueMu.Lock()
+		n := st.queueReserved
+		st.queueMu.Unlock()
+		if n > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			st.settingsWriteMu.Unlock()
+			t.Fatal("queue did not reserve a slot before validation")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	model := "p1/gpt-4o"
+	ch := SettingsChange{Model: &model}
+	values, err := m.validateSettingsChange(st, ch)
+	if err == nil {
+		m.writeSettings(st, ch, values)
+	}
+	st.settingsWriteMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	high := "high"
+	if _, err := m.validateSettingsChange(st, SettingsChange{Reasoning: &high}); err == nil {
+		t.Fatal("fixture model supports high")
+	}
+	if err := <-result; err == nil || st.GetSelectedReasoning() == "high" {
+		t.Fatalf("queued invalid choice %s for %s", st.GetSelectedReasoning(), st.GetSelectedModelID())
+	}
+	if len(st.QueuedMessages()) != 0 || st.queueReserved != 0 {
+		t.Fatal("failed validation left a message or consumed a slot")
+	}
+}
+
+func TestPictureRouteReservesOnlyTheOriginalChoice(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	st.ArmTurnOverride(SettingToolset, "lean", 1)
+	st.preparePictureTurn("stub/vision")
+	if got := st.TurnOverrides(); len(got) != 1 || !got[0].Active || got[0].TurnsLeft != 0 {
+		t.Fatalf("reservation counted twice: %+v", got)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Active || got[0].TurnsLeft != 1 {
+		t.Fatalf("refusal spent an override: %+v", got)
+	}
+	u := &AssetUpload{route: st.preparePictureTurn("stub/vision")}
+	st.ArmTurnOverride(SettingToolset, "lean", 1)
+	if err := m.commitUpload(st, u, false); err != nil {
+		t.Fatal(err)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Active || got[0].TurnsLeft != 1 || got[0].Value != "lean" {
+		t.Fatalf("commit spent a newer --once: %+v", got)
+	}
+}
+
+func TestPictureSettingsConflictKeepsOnlyEarlierAndConcurrentChoices(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	st.ArmTurnOverride(SettingMode, "plan", 2)
+	toolset, mode, permission := "default", "ask", "ask"
+	changes := []SettingsChange{{Toolset: &toolset}, {Mode: &mode, PermissionMode: &permission, Turns: 1}}
+	u := &AssetUpload{}
+	if _, err := m.admitPictureSettings(st.ID, st, changes, &PromptRunOpts{RequirePictures: true}, u); err != nil {
+		t.Fatal(err)
+	}
+	if st.GetSelectedToolset() != "" || len(st.TurnOverrides()) != 1 {
+		t.Fatal("unaccepted settings visible during preparation")
+	}
+	st.SetSelectedModelID("stub/vision")
+	if err := m.commitUpload(st, u, false); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("want conflict, got %v", err)
+	}
+	st.EndTurnSettings()
+	if got := st.TurnOverrides(); len(got) != 1 || got[0].Value != "plan" || got[0].TurnsLeft != 2 || st.GetSelectedToolset() != "" || st.GetSelectedModelID() != "stub/vision" {
+		t.Fatalf("refusal changed settings: %+v, tools %q, model %q", got, st.GetSelectedToolset(), st.GetSelectedModelID())
+	}
+}
+
+func TestEmptySteerPollPreservesTakeBackVersion(t *testing.T) {
+	st := &State{ID: "sess_queue"}
+	st.OpenMessageQueue()
+	row, err := st.EnqueueMessageWithMode("after", QueueModeAfterTurn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, v := st.QueueSnapshot()
+	if got := st.ReserveQueuedMessages(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	rows, v2 := st.QueueSnapshot()
+	if _, _, ok := st.takeBackQueuedMessage(row.ID, v); !ok {
+		t.Fatalf("unchanged after_turn %v, version %d -> %d, take-back rejected", rows, v, v2)
+	}
+}
+
+func TestPictureRouteRejectsConfigReload(t *testing.T) {
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}, Agent: config.Agent{Model: "stub/vision"}}
+	m := NewManager(cfg, nil, nil, slog.Default(), t.TempDir(), nil)
+	st := &State{ID: "sess_picture"}
+	u := &AssetUpload{}
+	if _, err := m.admitPictureSettings(st.ID, st, nil, &PromptRunOpts{RequirePictures: true}, u); err != nil {
+		t.Fatal(err)
+	}
+	defer st.EndTurnSettings()
+	// Same model ID, different capability while a mention is resolving.
+	m.ReplaceConfig(&config.Config{Models: []config.ModelEntry{{Model: "stub/vision"}}, Agent: cfg.Agent})
+	if err := m.commitUpload(st, u, false); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("expected refusal after reload, got %v", err)
 	}
 }

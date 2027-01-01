@@ -72,6 +72,11 @@ func (h *Handler) remoteError(res *http.Response, body []byte) error {
 	}
 	var env errorEnvelope
 	if json.Unmarshal(body, &env) == nil && strings.TrimSpace(env.Error.Message) != "" {
+		// Servers predating the structured code used this exact pre-turn
+		// refusal. Other 409s can mean busy or a failed plan command.
+		if res.StatusCode == http.StatusConflict && env.Error.Code == "" && env.Error.Message == "session workspace changed during attachment hydration; retry the request" {
+			env.Error.Code = "workspace_changed"
+		}
 		return &apiError{status: res.StatusCode, code: strings.TrimSpace(env.Error.Code), message: "remote foxxycode: " + env.Error.Message}
 	}
 	msg := strings.TrimSpace(string(body))
@@ -129,18 +134,37 @@ func (h *Handler) postJSON(ctx context.Context, path string, in interface{}, out
 		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	limit := int64(4 << 20)
+	queued := res.StatusCode == http.StatusCreated && strings.HasSuffix(path, "/queue")
+	if queued {
+		// The receipt includes both the new message and the queue snapshot.
+		limit = QueueResponseLimit
+	}
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if queued && (readErr != nil || len(body) == 0 || int64(len(body)) > limit) {
+		return errQueueReceipt
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return h.remoteError(res, body)
 	}
 	if out == nil || len(body) == 0 {
 		return nil
 	}
-	return json.Unmarshal(body, out)
+	if err := json.Unmarshal(body, out); err != nil {
+		if queued {
+			return errQueueReceipt
+		}
+		return err
+	}
+	return nil
 }
 
 // deleteJSON performs DELETE path and decodes the answer into out (may be nil).
 func (h *Handler) deleteJSON(ctx context.Context, path string, out interface{}) error {
+	return h.deleteJSONWithin(ctx, path, out, 4<<20)
+}
+
+func (h *Handler) deleteJSONWithin(ctx context.Context, path string, out interface{}, limit int64) error {
 	ctx, cancel := context.WithTimeout(ctx, restTimeout)
 	defer cancel()
 	req, err := h.newRequest(ctx, http.MethodDelete, path, nil)
@@ -152,7 +176,13 @@ func (h *Handler) deleteJSON(ctx context.Context, path string, out interface{}) 
 		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(body)) > limit {
+		return fmt.Errorf("remote foxxycode: DELETE response exceeds %d bytes", limit)
+	}
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		return h.remoteError(res, body)
 	}
@@ -173,26 +203,7 @@ func queueErrorCode(err error) string {
 
 // patchJSON performs PATCH path with the given body.
 func (h *Handler) patchJSON(ctx context.Context, path string, in interface{}) error {
-	ctx, cancel := context.WithTimeout(ctx, restTimeout)
-	defer cancel()
-	raw, err := json.Marshal(in)
-	if err != nil {
-		return err
-	}
-	req, err := h.newRequest(ctx, http.MethodPatch, path, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	res, err := h.hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("remote foxxycode %s: %w", h.opts.BaseURL, err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
-		return h.remoteError(res, body)
-	}
-	return nil
+	return h.patchJSONInto(ctx, path, in, nil)
 }
 
 // ---- models ----
@@ -205,24 +216,102 @@ type modelRow struct {
 	ReasoningDefault string   `json:"reasoning_default,omitempty"`
 	// Default marks the row the server runs a session that selected no model on.
 	Default bool `json:"default,omitempty"`
+	// Toolset is the toolsets[] preset the model names.
+	Toolset string `json:"toolset,omitempty"`
 }
 
 type modelsResponse struct {
 	Data []modelRow `json:"data"`
 }
 
+// ModelMultimodal reports the remote catalog value and whether the
+// model is known. A console must not consult its local models for this.
+func (h *Handler) ModelMultimodal(id string) (bool, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.catalogStale {
+		return false, false
+	}
+	if id == "" {
+		id = h.defModel
+	}
+	for _, m := range h.models {
+		if m.ID == id {
+			return m.Multimodal, true
+		}
+	}
+	return false, false
+}
+
+var errInlineFilesUnsupported = errors.New("remote server cannot confirm required attachment support. Update the server or remove the files")
+
+// Check the server that will receive the files, including after a restart.
+// Older servers ignore require_inline_files and may silently run text alone.
+func (h *Handler) checkInlineFiles(ctx context.Context, parts []acp.ImagePartRef) error {
+	for _, part := range parts {
+		if err := session.ValidateInlineFile(part.DataURL); err != nil {
+			return err
+		}
+	}
+	var info struct {
+		RequireInlineFiles bool `json:"requireInlineFiles"`
+	}
+	if err := h.getJSON(ctx, "/foxxycode/info", &info); err != nil {
+		return fmt.Errorf("%w: %w", errInlineFilesUnsupported, err)
+	}
+	if !info.RequireInlineFiles {
+		return errInlineFilesUnsupported
+	}
+	return nil
+}
+
+// ImagesRefused identifies an attachment request rejected before generation.
+func ImagesRefused(err error) bool {
+	var ae *apiError
+	if errors.Is(err, errPromptNotSent) || errors.Is(err, errInlineFilesUnsupported) || errors.Is(err, session.ErrInvalidInlineFile) {
+		return true
+	}
+	return errors.As(err, &ae) && (ae.code == "model_not_multimodal" || ae.code == "model_changed" || ae.code == "settings_changed" || ae.code == "invalid_picture_settings" ||
+		ae.code == "picture_plan_refused" || ae.code == "picture_budget_exceeded" || ae.code == "attachment_save_failed" || ae.code == "workspace_changed")
+}
+
 // ensureModels fetches the remote model catalog once. It doubles as the
 // connectivity and authentication probe.
 func (h *Handler) ensureModels(ctx context.Context) error {
 	h.mu.Lock()
-	loaded := len(h.models) > 0
+	loaded := len(h.models) > 0 && !h.catalogStale && !h.toolsetsStale
 	h.mu.Unlock()
 	if loaded {
 		return nil
 	}
+	return h.refreshModels(ctx)
+}
+
+func (h *Handler) invalidateCatalog() {
+	h.mu.Lock()
+	h.catalogRevision++
+	h.catalogStale = true
+	h.mu.Unlock()
+}
+
+// The initial ready event can arrive during session/new. Never return
+// success for a discarded reply while the replacement is still pending.
+func (h *Handler) refreshModels(ctx context.Context) error {
+	for {
+		current, err := h.loadCatalog(ctx)
+		if current || err != nil {
+			return err
+		}
+	}
+}
+
+func (h *Handler) loadCatalog(ctx context.Context) (bool, error) {
+	h.mu.Lock()
+	revision := h.catalogRevision
+	h.mu.Unlock()
 	var res modelsResponse
 	if err := h.getJSON(ctx, "/v1/models", &res); err != nil {
-		return err
+		return false, err
 	}
 	var models []remoteModel
 	var profiles []string
@@ -244,9 +333,31 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 			Multimodal:       row.Multimodal,
 			ReasoningLevels:  row.ReasoningLevels,
 			ReasoningDefault: row.ReasoningDefault,
+			Toolset:          row.Toolset,
 		})
 	}
+	// The presets the server names: what a session it has not created yet
+	// can pick, before any snapshot of its own says so. An older server names
+	// none, and the console then offers no toolset until one does.
+	var info struct {
+		Toolsets []string `json:"toolsets"`
+	}
+	infoErr := h.getJSON(ctx, "/foxxycode/info", &info)
 	h.mu.Lock()
+	if revision != h.catalogRevision {
+		// A concurrent refresh may already have published the new catalog.
+		current := !h.catalogStale
+		h.mu.Unlock()
+		return current, nil
+	}
+	h.catalogStale = false
+	// A new model catalog must not inherit the previous server's presets.
+	// Retry transient failures on the next lookup. Older servers lack /info.
+	h.serverToolsets = nil
+	h.toolsetsStale = infoErr != nil && !isNotFound(infoErr)
+	if infoErr == nil {
+		h.serverToolsets = info.Toolsets
+	}
 	h.profiles = profiles
 	h.models = models
 	// A server that marks no row (agent.model empty, or an older server)
@@ -256,7 +367,7 @@ func (h *Handler) ensureModels(ctx context.Context) error {
 		h.defModel = models[0].ID
 	}
 	h.mu.Unlock()
-	return nil
+	return true, nil
 }
 
 // ---- sessions ----
@@ -314,7 +425,8 @@ type messageRow struct {
 			Arguments string `json:"arguments"`
 		} `json:"function"`
 	} `json:"tool_calls,omitempty"`
-	CompactionSummary bool `json:"compaction_summary,omitempty"`
+	CompactionPromptBytes int  `json:"compaction_prompt_bytes,omitempty"`
+	CompactionSummary     bool `json:"compaction_summary,omitempty"`
 	// BackgroundWake marks the first message of a turn a finished background
 	// task started; it is replayed as the wake, not as a user message.
 	BackgroundWake *llm.BackgroundWake `json:"background_wake,omitempty"`
@@ -344,8 +456,15 @@ type messagesResponse struct {
 
 func (h *Handler) sessionMessages(ctx context.Context, id string) (*messagesResponse, error) {
 	var res messagesResponse
+	st := h.session(id)
+	read := h.beginSettingsRead(st)
 	if err := h.getJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id)+"/messages", &res); err != nil {
 		return nil, err
+	}
+	// A stale snapshot does not invalidate the transcript. In that case
+	// keep the current settings and ignore the history's fallback fields.
+	if res.Settings != nil {
+		_, _ = h.adoptSettingsRead(ctx, id, st, read, settingsProbe{Settings: res.Settings})
 	}
 	return &res, nil
 }
@@ -359,18 +478,6 @@ func (h *Handler) DeleteSession(ctx context.Context, id string) error {
 
 func (h *Handler) cancelSession(ctx context.Context, id string) error {
 	return h.postJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id)+"/cancel", nil, nil)
-}
-
-func (h *Handler) patchSelectedModel(ctx context.Context, id, model string) error {
-	return h.patchJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id), map[string]interface{}{
-		"selectedModelId": model,
-	})
-}
-
-func (h *Handler) patchSelectedReasoning(ctx context.Context, id, reasoning string) error {
-	return h.patchJSON(ctx, "/foxxycode/sessions/"+url.PathEscape(id), map[string]interface{}{
-		"selectedReasoning": reasoning,
-	})
 }
 
 // ToolCallResult fetches the persisted full output of one tool call (ctrl+o

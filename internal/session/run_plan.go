@@ -26,7 +26,7 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 	if err := readOnlyRefusal(state, sessionID); err != nil {
 		return nil, err
 	}
-	if err := refuseAskModePlanRun(state, slug); err != nil {
+	if err := refuseAskModePlanRun(state.GetMode(), slug); err != nil {
 		return nil, err
 	}
 	// A plan run is a turn: the direct route (HTTP plans) is admitted like a
@@ -37,7 +37,7 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 		return nil, err
 	}
 	defer finish()
-	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender)
+	return m.runPlanAdmitted(turnCtx, sessionID, slug, state, sender, nil)
 }
 
 // refuseAskModePlanRun fails closed for a read-only ask session: a plan run
@@ -46,20 +46,35 @@ func (m *Manager) RunPlan(ctx context.Context, sessionID, slug string, sender ac
 // plan out of an ask session by mistake. It reads the session's own mode, not
 // a turn's: an /ask --once or --count=N detour in an agent session ends with
 // the plan run, as it would with a session-wide /agent (runPlanAdmitted).
-func refuseAskModePlanRun(state *State, slug string) error {
-	if state.GetMode() == string(ModeAsk) {
+func refuseAskModePlanRun(mode, slug string) error {
+	if mode == string(ModeAsk) {
 		return fmt.Errorf("plan %q cannot be run in ask mode: switch to agent mode first", slug)
 	}
 	return nil
 }
 
+// ErrPicturePlanRefused means the plan could not start and no file was consumed.
+var ErrPicturePlanRefused = errors.New("attachment plan refused")
+
 // runPlanAdmitted is the body of RunPlan for a turn that beginTurn already
 // admitted; ctx is that turn's context.
-func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender) (result *acp.SessionPromptResult, err error) {
+func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, state *State, sender acp.UpdateSender, upload *AssetUpload) (result *acp.SessionPromptResult, err error) {
 	if sender == nil {
 		sender = m.currentSender()
 	}
-	if err := refuseAskModePlanRun(state, slug); err != nil {
+	mode := state.GetMode()
+	accepted := false
+	if upload != nil {
+		if upload.settings != nil {
+			mode = upload.settings.sessionMode
+		}
+		defer func() {
+			if err != nil && !accepted && !errors.Is(err, ErrSettingsChanged) {
+				err = fmt.Errorf("%w: %w", ErrPicturePlanRefused, err)
+			}
+		}()
+	}
+	if err := refuseAskModePlanRun(mode, slug); err != nil {
 		return nil, err
 	}
 	sd := strings.TrimSpace(state.GetPersistedSessionDir())
@@ -79,7 +94,6 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 	if err != nil {
 		return nil, err
 	}
-	state.SetPendingPlanContext(plans.RunContextText(doc))
 	// Running a plan switches the session to agent mode the way /agent does:
 	// it is the operator's last word on the mode, so a detour armed with
 	// --once or --count (/plan or /ask), which this very turn may already
@@ -91,8 +105,20 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 			modeOverridden = true
 		}
 	}
-	state.SetMode(string(ModeAgent))
-	state.ClearTurnOverride(SettingMode)
+	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: runPlanUserText}}
+	cwdAbs, err := filepath.Abs(state.GetCWD())
+	if err != nil {
+		return nil, fmt.Errorf("session cwd: %w", err)
+	}
+	hydrated, err := HydratePromptContentBlocks(cwdAbs, prompt)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.commitUpload(state, upload, true); err != nil {
+		return nil, err
+	}
+	accepted = true
+	state.SetPendingPlanContext(plans.RunContextText(doc))
 	if err := sender.SendSessionUpdate(sessionID, acp.ModeUpdate{
 		SessionUpdate: acp.UpdateTypeCurrentModeUpdate,
 		CurrentModeID: string(ModeAgent),
@@ -104,16 +130,10 @@ func (m *Manager) runPlanAdmitted(ctx context.Context, sessionID, slug string, s
 		m.PublishSessionSettings(sessionID, state, "", "plan_run")
 	}
 
-	prompt := []acp.ContentBlock{{Type: acp.ContentTypeText, Text: runPlanUserText}}
-	cwdAbs, err := filepath.Abs(state.GetCWD())
-	if err != nil {
-		return nil, fmt.Errorf("session cwd: %w", err)
-	}
-	hydrated, err := HydratePromptContentBlocks(cwdAbs, prompt)
-	if err != nil {
-		return nil, err
-	}
 	MarkTurnRan(ctx)
+	if upload != nil {
+		state.SetPendingImageParts(upload.parts)
+	}
 	run, err := m.runSupervisedTurn(ctx, state, hydrated, sender, nil, GoalCommand{}, "")
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

@@ -8,8 +8,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
@@ -172,5 +176,187 @@ func TestSavePartsToAssets_NamesStayInsideTheFolder(t *testing.T) {
 	}
 	if filepath.Base(parts[2].FilePath) != "escape.txt" {
 		t.Fatalf("a path kept more than its last element: %q", parts[2].FilePath)
+	}
+}
+
+func TestAssetNamesArePortableAndKeepOriginalMetadata(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"CON.pdf", "lpt1.txt", "dir\\bad:name?.pdf", strings.Repeat("ф", 257) + ".pdf"} {
+		parts := []llm.ImagePart{{DataURL: makeDataURL("application/pdf", "pdf"), Name: name}}
+		if err := SavePartsToAssets(parts, dir); err != nil {
+			t.Fatal(err)
+		}
+		got := filepath.Base(parts[0].FilePath)
+		if got == name || parts[0].Name != name || !utf8.ValidString(got) || len(got) > 200 || strings.ContainsAny(got, "\\:?") || filepath.Ext(got) != filepath.Ext(name) {
+			t.Fatalf("asset %q was stored as %q", name, got)
+		}
+	}
+}
+
+func TestShortenedAssetNamesArePortable(t *testing.T) {
+	for name, want := range map[string]string{
+		"CON" + strings.Repeat(" ", 177) + "x":     "_CON",
+		"NUL" + strings.Repeat(" ", 177) + "x.png": "_NUL.png",
+		strings.Repeat(" ", 180) + "x":             "file",
+	} {
+		if got := assetName(name); got != want {
+			t.Errorf("assetName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestThumbnailFailureKeepsOriginalsAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(AssetThumbnailPath(dir, "first.png"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	url := makeDataURL("image/png", data.String())
+	parts := []llm.ImagePart{{Name: "first.png", DataURL: url}, {Name: "second.png", DataURL: url}}
+	if err := SavePartsToAssets(parts, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range parts {
+		if saved, err := os.ReadFile(p.FilePath); err != nil || !bytes.Equal(saved, data.Bytes()) {
+			t.Fatalf("saved %q: %v", p.Name, err)
+		}
+	}
+	if parts[0].ThumbnailPath != "" || parts[1].ThumbnailPath == "" {
+		t.Fatal("only the second preview should be available")
+	}
+}
+
+func TestUniqueAssetNameRequiresConfirmedAbsence(t *testing.T) {
+	// A NUL in the parent path fails lookup on all supported platforms.
+	for _, n := range []int{0, 1} {
+		got, err := uniqueAssetName("invalid\x00dir", "file.png", map[string]int{"file.png": n})
+		if err == nil || got != "" {
+			t.Fatalf("counter %d: assumed %q was free after a lookup error", n, got)
+		}
+	}
+}
+
+func TestFitPromptPicturesAlbumBudget(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	// Trailing bytes make the original files large without generating
+	// multiple huge images. Each fits alone, but not all six together.
+	picture := makeDataURL("image/png", raw.String()+strings.Repeat("x", 3<<20))
+	parts := []llm.ImagePart{{DataURL: makeDataURL("text/plain", "hi")}}
+	for i := 0; i < 6; i++ {
+		parts = append(parts, llm.ImagePart{DataURL: picture, FilePath: "original.png"})
+	}
+	if err := fitPromptPictures(parts); err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for _, p := range parts[1:] {
+		size += len(p.DataURL)
+		data, err := decodeDataURLBytes(p.DataURL)
+		if err != nil || p.FilePath != "original.png" {
+			t.Fatalf("picture: %s %v", p.FilePath, err)
+		}
+		if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if size > llm.MaxRequestPictureBytes || parts[0].DataURL != makeDataURL("text/plain", "hi") {
+		t.Fatal("album exceeds request limit or changed its document")
+	}
+}
+
+func TestFitPromptPicturesRejectsUnusableOversizedImage(t *testing.T) {
+	parts := []llm.ImagePart{{DataURL: "data:image/png;base64," + strings.Repeat("A", llm.MaxPicturePayloadBytes+4)}}
+	if err := fitPromptPictures(parts); err != ErrPictureBudget {
+		t.Fatalf("expected size refusal, got %v", err)
+	}
+}
+
+func TestQueuedPictureKeepsOriginalAndDeliversSmallerCopy(t *testing.T) {
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	original := raw.String() + strings.Repeat("x", 4<<20)
+	file := acp.ImagePartRef{Name: "screen.png", DataURL: makeDataURL("image/png", original), Marker: 7}
+	st := &State{}
+	st.OpenMessageQueue()
+	row, err := st.EnqueueMessageWithMode("[image #7]", QueueModeAfterTurn, []acp.ImagePartRef{file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := st.TakeBackQueuedMessage(row.ID); !ok || len(got.ImageParts) != 1 || got.ImageParts[0] != file {
+		t.Fatal("take-back did not return the original file and marker")
+	}
+	st.ReturnQueuedMessages([]QueuedMessage{row})
+	batch, _ := st.TakeQueuedMessagesOrClose()
+	cfg := &config.Config{Models: []config.ModelEntry{{Model: "stub/vision", Multimodal: true}}}
+	delivered, note, err := PrepareQueuedFiles(cfg, "stub/vision", t.TempDir(), batch...)
+	if err != nil || note != "" || len(delivered) != 1 {
+		t.Fatalf("deliver %d files: %v %s", len(delivered), err, note)
+	}
+	saved, err := os.ReadFile(delivered[0].FilePath)
+	if err != nil || string(saved) != original {
+		t.Fatalf("original changed: %v", err)
+	}
+	data, err := decodeDataURLBytes(delivered[0].DataURL)
+	if err != nil || len(delivered[0].DataURL) > llm.MaxPicturePayloadBytes {
+		t.Fatalf("inline bytes: %d, err=%v", len(data), err)
+	}
+	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscardUploadKeepsEarlierFilesAndRemovesNewPreviews(t *testing.T) {
+	dir := t.TempDir()
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	part := llm.ImagePart{Name: "same.png", DataURL: makeDataURL("image/png", data.String())}
+	saved := []llm.ImagePart{part}
+	if err := SavePartsToAssets(saved, dir); err != nil {
+		t.Fatal(err)
+	}
+	rejected := []llm.ImagePart{part}
+	u, err := StageAssets(rejected, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Discard()
+	for _, path := range []string{saved[0].FilePath, saved[0].ThumbnailPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{rejected[0].FilePath, rejected[0].ThumbnailPath} {
+		if _, err := os.Stat(path); path == "" || !os.IsNotExist(err) {
+			t.Errorf("rejected upload at %q: %v", path, err)
+		}
+	}
+}
+
+func TestDiscardUploadKeepsReplacement(t *testing.T) {
+	parts := []llm.ImagePart{{Name: "pic.png", DataURL: makeDataURL("image/png", "original")}}
+	u, err := StageAssets(parts, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := parts[0].FilePath
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u.Discard()
+	if got, err := os.ReadFile(path); err != nil || string(got) != "replacement" {
+		t.Fatalf("replacement after discard: %q, %v", got, err)
 	}
 }

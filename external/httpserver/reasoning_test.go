@@ -13,10 +13,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -385,5 +388,409 @@ func TestReasoningLevelsHonoursUnsavedProviderType(t *testing.T) {
 				t.Fatalf("levels = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// PATCH /foxxycode/sessions/{id} sets the session's toolset like its reasoning:
+// validated against the presets, kept in session.json, mirrored in the
+// settings snapshot; a name the configuration does not have is a 400.
+func TestFoxxyCodeSessionPatchSelectedToolset(t *testing.T) {
+	root := t.TempDir()
+	cfg := reasoningHTTPConfig()
+	cfg.Toolsets = []config.Toolset{{Name: "lean", Tools: []string{"read", "grep"}}}
+	cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: "/tmp"}
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return "", nil
+	}
+	store := &session.FileStore{Root: filepath.Join(root, "sessions")}
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), "/tmp", store)
+	srv := New(cfg, mgr, slog.Default(), "/tmp")
+	t.Cleanup(srv.Drain)
+	res, err := mgr.HandleSessionNew(context.Background(), acp.SessionNewParams{CWD: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	patch := func(body string) (int, map[string]interface{}) {
+		req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/foxxycode/sessions/"+url.PathEscape(res.SessionID), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out map[string]interface{}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+	code, out := patch(`{"selectedToolset":"lean"}`)
+	if code != http.StatusOK || out["selectedToolset"] != "lean" {
+		t.Fatalf("PATCH lean = %d %v", code, out)
+	}
+	settings, _ := out["settings"].(map[string]interface{})
+	if settings["toolset"] != "lean" || !reflect.DeepEqual(settings["toolsetChoices"], []interface{}{"lean", "default"}) {
+		t.Fatalf("settings = %v", settings)
+	}
+	snap, err := store.ReadSnapshot(res.SessionID)
+	if err != nil || snap.Meta.SelectedToolset != "lean" {
+		t.Fatalf("persisted toolset = %q, %v", snap.Meta.SelectedToolset, err)
+	}
+	long := strings.Repeat("x", session.MaxSessionTitleRunes+1)
+	if code, _ := patch(`{"selectedToolset":"default","title":"` + long + `"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid title: HTTP %d", code)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(`{"input":"inspect","model":"agent","require_inline_files":true,"metadata":{"toolset":"default"},"inline_files":[{"name":"x.png","data_url":"`+queueFeatureImage+`"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", res.SessionID)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("required image: HTTP %d", resp.StatusCode)
+	}
+	snap, err = store.ReadSnapshot(res.SessionID)
+	if err != nil || snap.Meta.SelectedToolset != "lean" || mgr.SessionByID(res.SessionID).GetSelectedToolset() != "lean" {
+		t.Fatalf("rejected update changed the toolset: %v", err)
+	}
+	client, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetPreferredSessionID(res.SessionID)
+	if _, err := client.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: "/tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := client.SessionSettings(res.SessionID); err != nil || snap.Toolset != "lean" {
+		t.Fatalf("remote reopen: toolset=%q, err=%v", snap.Toolset, err)
+	}
+	reopened := session.NewManager(cfg, noopSender{}, runner, slog.Default(), "/tmp", store)
+	st, err := reopened.EnsureHTTPSession(context.Background(), res.SessionID, "/tmp")
+	if err != nil || st.GetSelectedToolset() != "lean" {
+		t.Fatalf("reopened session did not keep lean: %v", err)
+	}
+	if code, out := patch(`{"selectedModelId":"openai/gpt-4o"}`); code != http.StatusOK {
+		t.Fatalf("set model: %d %v", code, out)
+	}
+	live := mgr.SessionByID(res.SessionID)
+	live.ArmTurnOverride(session.SettingModel, cfg.Agent.Model, 1)
+	if code, out := patch(`{"selectedModelId":"","selectedToolset":"nope"}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid reset: %d %v", code, out)
+	}
+	snap, err = store.ReadSnapshot(res.SessionID)
+	if err != nil || snap.Meta.SelectedModelID != cfg.Models[1].Model || live.GetSelectedModelID() != cfg.Models[1].Model || len(live.TurnOverrides()) != 1 {
+		t.Fatalf("rejected PATCH changed model or override: %q, %q, %v, %v", snap.Meta.SelectedModelID, live.GetSelectedModelID(), live.TurnOverrides(), err)
+	}
+	if code, out := patch(`{"selectedModelId":"","selectedReasoning":"high","selectedToolset":"lean"}`); code != http.StatusOK || live.GetSelectedModelID() != "" || len(live.TurnOverrides()) != 0 || live.GetSelectedReasoning() != "high" {
+		t.Fatalf("valid reset: %d %v", code, out)
+	}
+	if code, out := patch(`{"selectedToolset":"nope"}`); code != http.StatusBadRequest {
+		t.Fatalf("PATCH an unknown toolset = %d %v", code, out)
+	}
+}
+
+// A new chat's first message carries the toolset picked before it had a
+// session (metadata.toolset); GET /v1/models names each model's own toolset
+// and GET /foxxycode/info the presets, which is what a start screen offers.
+func TestToolsetOnTheWireForANewChat(t *testing.T) {
+	cfg := reasoningHTTPConfig()
+	cfg.Toolsets = []config.Toolset{{Name: "lean", Tools: []string{"read", "grep"}}}
+	cfg.Models[0].Toolset = "lean"
+	runner := func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		return "", nil
+	}
+	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), "/tmp", nil)
+	st, err := mgr.EnsureHTTPSession(context.Background(), "sess-toolset", "/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyProfileSettings(context.Background(), mgr, st, "sess-toolset", "", json.RawMessage(`{"toolset":"default"}`)); err != nil {
+		t.Fatalf("metadata.toolset: %v", err)
+	}
+	if got := st.GetSelectedToolset(); got != "default" {
+		t.Fatalf("selected toolset = %q, want default", got)
+	}
+	if err := applyProfileSettings(context.Background(), mgr, st, "sess-toolset", "", json.RawMessage(`{"toolset":"nope"}`)); err == nil {
+		t.Fatal("an unknown metadata.toolset was accepted")
+	}
+
+	srv := New(cfg, mgr, slog.Default(), "/tmp")
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	get := func(path string, into interface{}) {
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var models struct {
+		Data []struct {
+			ID      string `json:"id"`
+			Toolset string `json:"toolset"`
+		} `json:"data"`
+	}
+	get("/v1/models", &models)
+	named := map[string]string{}
+	for _, m := range models.Data {
+		named[m.ID] = m.Toolset
+	}
+	if named[cfg.Models[0].Model] != "lean" || named[cfg.Models[1].Model] != "" {
+		t.Fatalf("model toolsets = %v", named)
+	}
+	var info struct {
+		Toolsets []string `json:"toolsets"`
+	}
+	get("/foxxycode/info", &info)
+	if strings.Join(info.Toolsets, ",") != "lean" {
+		t.Fatalf("info toolsets = %v", info.Toolsets)
+	}
+}
+
+// Exercise the real remote client against the profile endpoint. If the
+// catalog became stale after paste the text must not run on its own.
+func TestRemoteRequiresInlineFilesOnTheServer(t *testing.T) {
+	root := t.TempDir()
+	cfg := reasoningHTTPConfig()
+	cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
+	cfg.Models[1].Multimodal = true
+	mgr := session.NewManager(cfg, noopSender{}, func(context.Context, *session.State, []acp.ContentBlock, acp.UpdateSender) (string, error) {
+		t.Error("ran text without its picture")
+		return "", nil
+	}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range cfg.Models[:2] {
+		if takes, known := h.ModelMultimodal(m.Model); !known || takes != m.Multimodal {
+			t.Fatalf("catalog: %s known=%t pictures=%t", m.Model, known, takes)
+		}
+	}
+	_, err = h.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+		SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect [image #1]"}},
+		ImageParts: []acp.ImagePartRef{{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}},
+	}, noopSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("remote refusal: %v", err)
+	}
+}
+
+func TestInTurnPromptBoundaryOnTheWire(t *testing.T) {
+	prompt := session.NewCompactionSummaryMessage("цитата", "m").Content
+	msg := session.NewInTurnCompactionSummaryMessage(prompt, "summary", "m")
+	rows := llmMsgsToFoxxyCodeOpenAI([]llm.Message{msg})
+	if len(rows) != 1 || rows[0]["compaction_prompt_bytes"] != len(prompt) {
+		t.Fatalf("prompt length: %v", rows)
+	}
+}
+
+func TestRemoteReopenPreservesTemporarySettings(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		picture, reasoning bool
+	}{
+		{name: "text"}, {name: "picture", picture: true}, {name: "reasoning", reasoning: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := reasoningHTTPConfig()
+			cfg.Models[1].Multimodal = true
+			cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
+			want := "high"
+			change := session.SettingsChange{Turns: 1}
+			if test.reasoning {
+				change.Reasoning = &want
+			} else {
+				want = cfg.Models[1].Model
+				change.Model = &want
+			}
+			var actual string
+			var files int
+			mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+				actual = s.EffectiveModelID(cfg)
+				if test.reasoning {
+					actual = s.EffectiveReasoning(cfg)
+				}
+				files = len(s.TakePendingImageParts())
+				return "", nil
+			}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+			srv := New(cfg, mgr, slog.Default(), root)
+			t.Cleanup(srv.Drain)
+			ts := httptest.NewServer(srv.Handler())
+			defer ts.Close()
+			res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := mgr.ApplySessionSettings(t.Context(), res.SessionID, change); err != nil {
+				t.Fatal(err)
+			}
+			h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			h.SetPreferredSessionID(res.SessionID)
+			if _, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root}); err != nil {
+				t.Fatal(err)
+			}
+			p := acp.SessionPromptParams{SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}}}
+			if test.picture {
+				p.ImageParts = []acp.ImagePartRef{{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}}
+			}
+			if _, err := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if actual != want || files != len(p.ImageParts) {
+				t.Fatalf("turn used %s with %d files, want %s with %d", actual, files, want, len(p.ImageParts))
+			}
+			if st := mgr.SessionByID(res.SessionID); st.GetSelectedModelID() != "" || st.GetSelectedReasoning() != "" || len(st.TurnOverrides()) != 0 {
+				t.Fatalf("snapshot was written back: model %q reasoning %q overrides %+v", st.GetSelectedModelID(), st.GetSelectedReasoning(), st.TurnOverrides())
+			}
+		})
+	}
+}
+
+func TestRemoteAttachmentRefusalKeepsFirstToolset(t *testing.T) {
+	for _, test := range []string{"retry", "patch during refusal", "override after refusal", "upstream unavailable"} {
+		t.Run(test, func(t *testing.T) { checkToolsetRetry(t, test) })
+	}
+}
+
+func checkToolsetRetry(t *testing.T, test string) {
+	root := t.TempDir()
+	cfg := reasoningHTTPConfig()
+	cfg.Paths = config.Paths{Home: filepath.Join(root, "home"), CWD: root}
+	cfg.Models[0].Multimodal = true
+	cfg.Toolsets = []config.Toolset{{Name: "lean", Tools: []string{"read"}}}
+	var effective string
+	mgr := session.NewManager(cfg, noopSender{}, func(_ context.Context, s *session.State, _ []acp.ContentBlock, _ acp.UpdateSender) (string, error) {
+		effective = s.EffectiveToolset()
+		return "", nil
+	}, slog.Default(), root, &session.FileStore{Root: filepath.Join(root, "sessions")})
+	srv := New(cfg, mgr, slog.Default(), root)
+	t.Cleanup(srv.Drain)
+	nextHandler := srv.Handler()
+	blocked, resume := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/responses" && !first.Swap(true) {
+			switch test {
+			case "upstream unavailable":
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
+			case "patch during refusal":
+				rec := httptest.NewRecorder()
+				nextHandler.ServeHTTP(rec, r)
+				close(blocked)
+				select {
+				case <-resume:
+				case <-r.Context().Done():
+					return
+				}
+				w.WriteHeader(rec.Code)
+				_, _ = w.Write(rec.Body.Bytes())
+				return
+			}
+		}
+		nextHandler.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	h, err := remote.NewHandler(remote.Options{BaseURL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	res, err := h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.HandleSessionSetConfigOption(t.Context(), acp.SessionSetConfigOptionParams{SessionID: res.SessionID, ConfigID: "toolset", Value: "does-not-exist"}); err == nil {
+		t.Fatal("unknown toolset accepted before first message")
+	}
+	val := "lean"
+	snap, err := h.ApplySessionSettings(t.Context(), res.SessionID, session.SettingsChange{Toolset: &val})
+	if err != nil || snap.Toolset != val {
+		t.Fatalf("initial pick %q: %v", snap.Toolset, err)
+	}
+	if takes, known := h.ModelMultimodal(cfg.Agent.Model); !known || !takes {
+		t.Fatal("initial model should allow pictures")
+	}
+	next := reasoningHTTPConfig()
+	next.Paths = cfg.Paths
+	next.Toolsets = cfg.Toolsets
+	mgr.ReplaceConfig(next)
+	srv.ReplaceConfig(next)
+	p := acp.SessionPromptParams{SessionID: res.SessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "inspect"}}, ImageParts: []acp.ImagePartRef{{Name: "one.png", DataURL: "data:image/png;base64,AAAA"}}}
+	want := val
+	newChoice := "default"
+	switch test {
+	case "patch during refusal":
+		errs := make(chan error, 1)
+		go func() { _, e := h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); errs <- e }()
+		select {
+		case <-blocked:
+		case e := <-errs:
+			t.Fatalf("prompt ended early: %v", e)
+		}
+		_, patchErr := h.ApplySessionSettings(t.Context(), res.SessionID, session.SettingsChange{Toolset: &newChoice})
+		close(resume)
+		err = <-errs
+		if patchErr != nil {
+			t.Fatal(patchErr)
+		}
+		want = newChoice
+	default:
+		_, err = h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	}
+	if err == nil || (test != "upstream unavailable" && !remote.ImagesRefused(err)) {
+		t.Fatalf("first: %v", err)
+	}
+	if test == "override after refusal" {
+		if _, err := h.ApplySessionSettings(t.Context(), res.SessionID, session.SettingsChange{Toolset: &newChoice, Turns: 1}); err != nil {
+			t.Fatal(err)
+		}
+		want = newChoice
+	}
+	p.ImageParts = nil
+	_, err = h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, _ = h.SessionSettings(res.SessionID)
+	if effective != want || (test != "override after refusal" && snap.Toolset != want) {
+		t.Fatalf("retry selected %q, client displayed %q", effective, snap.Toolset)
+	}
+
+	if test == "override after refusal" {
+		if _, err = h.HandleSessionPromptWithSender(t.Context(), p, noopSender{}, nil); err != nil || effective != val {
+			t.Fatalf("after override: %q, %v", effective, err)
+		}
+	}
+	if _, err = h.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: root}); err != nil {
+		t.Fatal(err)
+	}
+	if takes, known := h.ModelMultimodal(cfg.Agent.Model); !known || takes {
+		t.Fatal("new session kept the stale model catalog")
 	}
 }

@@ -20,6 +20,10 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
+// noTextNote answers a message with nothing written in it, a file sent on
+// its own: the bot passes text to the session and nothing else.
+const noTextNote = "I can only read text here: a file without a message is not passed on. Write your question as text."
+
 // messagePayload is a message event (MessageWebhookPayload).
 type messagePayload struct {
 	Type            string `json:"type"`
@@ -136,14 +140,18 @@ func (b *Bot) handleMessage(ctx, turnCtx context.Context, c *Client, p messagePa
 		b.log.Debug("pachca: update ignored", "reason", "not addressed to the bot", "user", p.UserID, "chat", p.ChatID)
 		return true
 	}
-	if in.text == "" && p.ParentMessageID == nil {
+	noText := strings.TrimSpace(p.Content) == ""
+	if !noText && in.text == "" && p.ParentMessageID == nil {
+		b.log.Debug("pachca: update ignored", "reason", "empty message", "user", p.UserID, "chat", p.ChatID)
 		return true
 	}
 
 	isolation := access.EffectiveIsolation(p.ChatID, b.cfg)
 	key := sessionstore.SessionKey(adapterName, p.ChatID, p.UserID, isolation, isGroup)
 	accepted, queued := b.enqueue(turnCtx, in, key)
-	if !accepted {
+	// Do not acknowledge a file-only message until its notice has a
+	// queue position. A full worker leaves it for the next poll.
+	if !accepted || noText && !queued {
 		return false
 	}
 	b.seen.add(seenKey)
@@ -361,6 +369,13 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 	target := b.answerTarget(in)
 	parent := b.replyParent(in)
 	userID := in.msg.UserID
+	if strings.TrimSpace(in.msg.Content) == "" {
+		b.log.Debug("pachca: update refused", "reason", "no text", "user", userID, "chat", in.msg.ChatID)
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		b.reply(sendCtx, c, target, parent, noTextNote)
+		return
+	}
 
 	if in.command != "" {
 		b.log.Debug("pachca: command", "command", in.command, "session", b.store.Peek(key), "user", userID, "chat", in.msg.ChatID)
@@ -403,6 +418,7 @@ func (b *Bot) processMessage(ctx context.Context, in inbound, key string) {
 
 	text := in.text
 	if text == "" && in.msg.ParentMessageID == nil {
+		b.log.Debug("pachca: update ignored", "reason", "empty message", "user", userID, "chat", in.msg.ChatID)
 		return
 	}
 	// A typed "/model <id>" is a session-scoped pick on this surface even

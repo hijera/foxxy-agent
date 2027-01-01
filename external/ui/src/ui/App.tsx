@@ -680,6 +680,21 @@ export function App() {
   // The files attached in the composer. Held here, not in the composer, so a
   // send the server never took can put them back next to the text.
   const [composerFiles, setComposerFiles] = useState<File[]>([]);
+  const localDraftFilesRef = useRef(new Map<string, File[]>());
+  const firstSendSidRef = useRef("");
+  const modelPickSeq = useRef(0);
+  const rememberedModelSeq = useRef(0);
+
+  function modelPickOnAcceptance(text: string) {
+    const id = sessionScopedModelCommand(text);
+    if (!id || !llmModelIds.includes(id)) return;
+    const seq = ++modelPickSeq.current;
+    return () => {
+      if (seq <= rememberedModelSeq.current) return;
+      rememberedModelSeq.current = seq;
+      writeLlmModelCookie(id);
+    };
+  }
   // Workspace context chips: folder / git branch / worktree state per session.
   const [svnFolderPref, setSvnFolderPref] = useState(false);
   const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceContext | null>(
@@ -945,6 +960,44 @@ export function App() {
       if (key.startsWith(sid + "\0")) pasteLiteralsRef.current.delete(key);
     }
   }
+
+  // Layout cleanup still sees the last committed composer for the old chat.
+  // Reuse the refusal path so reopening must verify the session's creation
+  // time before it can recover any bytes, even if the id has been reused.
+  const holdAttachedDraft = useStableHandler(() => {
+    if (!sessionId && !activeDraftId) {
+      // Leaving an unsent start screen by history navigation needs the
+      // same local draft id as a sidebar pick. A first send owns its files.
+      if (composerFiles.length && !firstSendSidRef.current)
+        persistComposerDraftBeforeLeave();
+      return;
+    }
+    if (activeDraftId) {
+      // Back/Forward bypass pickSession and goHome. Never recreate a
+      // local draft that was just deleted or sent.
+      if (readClientDraftSessions().some((row) => row.localId === activeDraftId))
+        keepLocalFiles(activeDraftId);
+      return;
+    }
+    const owner = draftOwnersRef.current.get(sessionId);
+    if (!owner) return;
+    const saved = editingPrevDraftRef.current;
+    const files = saved?.files ?? composerFiles;
+    if (!files.length) return;
+    const submission = { text: saved?.draft ?? draft, files };
+    owner.refused = owner.refused
+      ? joinSubmissions([owner.refused, submission])
+      : submission;
+  });
+  useLayoutEffect(() => {
+    draftVisitRef.current++;
+    // The first send promotes the start screen to a session. Files held
+    // back for a text-only model still belong to that same conversation.
+    if (!sessionId || sessionId !== firstSendSidRef.current)
+      setComposerFiles(localDraftFilesRef.current.get(activeDraftId) ?? []);
+    firstSendSidRef.current = "";
+    return holdAttachedDraft;
+  }, [sessionId, activeDraftId, holdAttachedDraft]);
 
   function restoreSubmission(
     sid: string,
@@ -5190,16 +5243,22 @@ export function App() {
     }
   }
 
+  function keepLocalFiles(localId: string) {
+    if (composerFiles.length) localDraftFilesRef.current.set(localId, composerFiles);
+    else localDraftFilesRef.current.delete(localId);
+  }
+
   function persistComposerDraftBeforeLeave() {
     if (sessionId.trim()) {
       return;
     }
     const text = draft.trim();
     const existing = activeDraftId.trim();
-    if (!text && !existing) {
+    if (!text && !existing && !composerFiles.length) {
       return;
     }
     const localId = existing || newClientDraftId();
+    keepLocalFiles(localId);
     if (!existing) {
       const pastes = pasteLiteralsRef.current;
       for (const [key, paste] of pastes) {
@@ -5221,7 +5280,9 @@ export function App() {
     if (isRedundantSessionPick(id, sessionId)) {
       return;
     }
-    persistComposerDraftBeforeLeave();
+    // The layout cleanup assigns a new id to an attached start-screen
+    // draft on every navigation path. Do not assign a second one here.
+    if (activeDraftId || !composerFiles.length) persistComposerDraftBeforeLeave();
     reasoningDurationMsByContentRef.current = new Map();
     if (fadeOutTimerRef.current !== null) {
       clearTimeout(fadeOutTimerRef.current);
@@ -5335,11 +5396,13 @@ export function App() {
       }
     }
   }
-  function goHome() {
+  function goHome(discardDraft = false) {
     // The chat left hands nothing of its workspace to the next one: the start
     // screen opens on the folder last picked in this browser (the effect on
     // the session id reads it once the chat is gone), on that folder's branch.
-    persistComposerDraftBeforeLeave();
+    if (!discardDraft) persistComposerDraftBeforeLeave();
+    if (!sessionId && !activeDraftId) draftVisitRef.current++;
+    setComposerFiles([]);
     setSessionsOpen(false);
     setSchedulerOpen(false);
     setSchedulerEditor(null);
@@ -5374,10 +5437,11 @@ export function App() {
         return;
       }
       const rows = removeClientDraftSession(id);
+      localDraftFilesRef.current.delete(id);
       setClientDraftSessions(rows);
       if (id === activeDraftId || id === sidebarActiveId) {
         setSessionsOpen(false);
-        goHome();
+        goHome(true);
       }
       return;
     }
@@ -5825,17 +5889,12 @@ export function App() {
   }
 
   useEffect(() => {
-    draftVisitRef.current++;
     if (sessionId) setStartNotice("");
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
     setEditingFiles([]);
     setEditingSnippet("");
-    // Attachments outlive a switch of conversation; the ones an open edit set
-    // aside go back to the composer instead of being dropped with the edit.
-    const setAside = editingPrevDraftRef.current;
     editingPrevDraftRef.current = null;
-    if (setAside && setAside.files.length > 0) setComposerFiles(setAside.files);
     // Another conversation: the older pages read for the last one go, and the
     // reader starts at the newest message of this one.
     setOlderTranscript(null);
@@ -5851,11 +5910,11 @@ export function App() {
     if (!sessionId) {
       // A first send whose workspace did not take comes back to the start
       // screen as it was sent from: its text, its files, its picks.
-      const back = startScreenRestoreRef.current;
-      startScreenRestoreRef.current = null;
+      const back = activeDraftId ? null : startScreenRestoreRef.current;
+      if (!activeDraftId) startScreenRestoreRef.current = null;
       setItems([]);
       if (back) restorePastes("", back.pastes);
-      setDraft(back ? back.text : "");
+      if (!activeDraftId) setDraft(back ? back.text : "");
       if (back && back.files.length > 0) setComposerFiles(back.files);
       setSessionLoading(false);
       void loadSessionsList(true);
@@ -6893,6 +6952,7 @@ export function App() {
     const rejectedBatch = () =>
       joinSubmissions([{ text, files: opts?.files ?? [] }, ...admission.followUps]);
     const visit = draftVisitRef.current;
+    const rememberModel = modelPickOnAcceptance(text);
     let postOwner = sessionId ? draftOwner(sessionId.trim()) : undefined;
     const giveBack = (returningHome = false) => {
       const key = restoreKey || sessionId.trim();
@@ -6960,11 +7020,15 @@ export function App() {
         setPermissionMode(startPermissionMode);
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
         if (activeDraftId.trim()) {
+          localDraftFilesRef.current.delete(activeDraftId.trim());
           setClientDraftSessions(
             removeClientDraftSession(activeDraftId.trim()),
           );
           setActiveDraftId("");
         }
+        // While permissions loaded the operator may have moved to another
+        // composer. Never promote that composer's files with this request.
+        if (visit === draftVisitRef.current) firstSendSidRef.current = sid;
         openSessionFromRoute(sid);
       }
       sidEffective = sid;
@@ -7242,12 +7306,6 @@ export function App() {
           recordWorkspaceAtRecent(wk, { path_rel: a.path, kind: "file" });
         }
       }
-      // A typed "/model <id>" is a session-scoped pick made on this surface -
-      // the same memory the Model menu writes (turn-scoped forms return null).
-      const typedModel = sessionScopedModelCommand(text);
-      if (typedModel && llmModelIds.includes(typedModel)) {
-        writeLlmModelCookie(typedModel);
-      }
       if (opts?.files && opts.files.length > 0) {
         let unreadable: { name: string; reason: string } | null = null;
         const inlineFiles = await Promise.all(
@@ -7298,6 +7356,7 @@ export function App() {
         reqBody.inline_files = inlineFiles.filter(
           (f): f is { name: string; data_url: string } => f !== null,
         );
+        reqBody.require_inline_files = true;
       }
       const yamlSel = llmModel.trim();
       const reasoningSel = llmReasoning.trim();
@@ -7357,7 +7416,10 @@ export function App() {
         signal: abortCtl.signal,
       });
       responded = true;
-      if (res.ok) opts?.onAccepted?.();
+      if (res.ok) {
+        rememberModel?.();
+        opts?.onAccepted?.();
+      }
       // The server took the session's first message, and with it the pick.
       if (res.ok && pendingPermissionModeRef.current.sid === sid.trim()) {
         setPendingPermissionMode("");
@@ -8352,6 +8414,7 @@ export function App() {
         return;
       }
       setLlmModel(mid);
+      rememberedModelSeq.current = ++modelPickSeq.current;
       writeLlmModelCookie(mid);
       const sid = sessionId.trim();
       if (!sid) {
@@ -9424,6 +9487,7 @@ export function App() {
                 text: body,
                 mode,
                 inline_files: inlineFiles,
+                ...(inlineFiles.length > 0 ? { require_inline_files: true } : {}),
                 lang: locale,
               }),
             },

@@ -71,6 +71,7 @@ type SessionState interface {
 	PendingPlanContext() string
 	ClearPendingPlanContext()
 	TakePendingImageParts() []llm.ImagePart
+	ReleasePictureRoute()
 	GetPermissionMode() string
 	// The settings the running turn works with (session/settings_state.go):
 	// its own when a --once / --count override, a skill or the model's
@@ -98,7 +99,9 @@ type SessionState interface {
 	SetTitleAuto(text string)
 	// TakeQueuedMessages drains the follow-ups written while this turn runs
 	// (session/turn_queue.go). The loop reads them between its own steps.
-	TakeQueuedMessages() []session.QueuedMessage
+	ReserveQueuedMessages() []session.QueuedMessage
+	CommitQueuedMessages(int)
+	DeferUnreadMessages([]session.QueuedMessage)
 	// QueuedMessages is what is still waiting after that drain: a message may
 	// have been written while the batch was being read in.
 	QueuedMessages() []session.QueuedMessage
@@ -326,6 +329,9 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	a.turnHookContext = ""
 	a.firstPromptContext = nil
 
+	// Claim these files before any built-in or hook can end the prompt.
+	// A supervisor continuation is a separate prompt even in the same turn.
+	imageParts := a.state.TakePendingImageParts()
 	// Build the user message from prompt content blocks.
 	a.state.ClearMemoryCopilotBlock()
 	userText := contentBlocksToText(prompt)
@@ -379,7 +385,6 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 		return string(acp.StopReasonRefused), fmt.Errorf("prompt rejected by hook: %s", reason)
 	}
 
-	imageParts := a.state.TakePendingImageParts()
 	messageContent := userText
 	if note := filePathsNote(imageParts); note != "" {
 		messageContent = messageContent + "\n\n" + note
@@ -1181,7 +1186,11 @@ func (a *Agent) runReActLoop(
 		// from its own continuation. The follow-up waits one step - the next real
 		// one, the end-of-turn read below, or the manager's boundary.
 		if !replaying {
-			if a.readQueuedMessages(&messages) {
+			read, err := a.readQueuedMessages(&messages)
+			if err != nil {
+				return "", err
+			}
+			if read {
 				resetRetries("queued_followup")
 			}
 		}
@@ -1653,6 +1662,9 @@ func (a *Agent) runReActLoop(
 				noteProgress(now)
 			}
 		})
+		if streamErr == nil {
+			a.state.ReleasePictureRoute()
+		}
 		// fork(cut-keeps-complete-calls): a stream cut mid-answer may still have
 		// delivered whole tool calls - arguments that parse. Those are the step
 		// the model finished asking for: below, they run like a delivered tool
@@ -2444,9 +2456,15 @@ func (a *Agent) runReActLoop(
 			//
 			// The last one is counted in the model's own steps: iterations spent
 			// recovering from a provider do not shrink max_turns (see recoveryTurns).
-			if reactTurn+1 < maxTurns && a.readQueuedMessages(&messages) {
-				resetRetries("queued_followup")
-				continue
+			if reactTurn+1 < maxTurns {
+				read, err := a.readQueuedMessages(&messages)
+				if err != nil {
+					return "", err
+				}
+				if read {
+					resetRetries("queued_followup")
+					continue
+				}
 			}
 			return string(acp.StopReasonEndTurn), nil
 		}

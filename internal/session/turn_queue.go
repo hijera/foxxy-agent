@@ -34,6 +34,10 @@ var (
 	// change mode or be cancelled before delivery, so no turn can be selected.
 	ErrTurnScopedFollowUp = errors.New("a --once or --count command with a queued message has no stable target turn: send the message after the turn, or send the command on its own")
 
+	// ErrQueuedAttachmentSave is distinct from a refusal of the initial
+	// prompt: the current turn may already have produced an answer.
+	ErrQueuedAttachmentSave = errors.New("could not save queued attachments in the session. Unread messages were kept in the after_turn queue")
+
 	// ErrQueueFull is returned when the session already holds MaxQueuedMessages.
 	ErrQueueFull = fmt.Errorf("the message queue is full (%d messages)", MaxQueuedMessages)
 
@@ -58,6 +62,8 @@ type QueuedMessage struct {
 	Lang       string             `json:"-"`
 	// CreatedAt is when it was queued (RFC3339 UTC).
 	CreatedAt string `json:"createdAt"`
+
+	pictures *PreparedPictures // model-sized copies, never sent on the wire
 }
 
 type QueueMode string
@@ -98,7 +104,10 @@ func (q QueuedMessage) Wire() acp.QueuedMessage {
 // queuedImage describes an image part without its bytes: the type from the
 // data URI's header, the size its base64 payload decodes to.
 func queuedImage(p acp.ImagePartRef) acp.QueuedImage {
-	img := acp.QueuedImage{Name: p.Name}
+	img := acp.QueuedImage{Name: p.Name, EncodedBytes: len(p.DataURL)}
+	if p.DataURL == "" {
+		img.EncodedBytes = p.EncodedBytes
+	}
 	header, payload, ok := strings.Cut(p.DataURL, ",")
 	if !ok || !strings.HasPrefix(strings.ToLower(header), "data:") {
 		return img
@@ -136,6 +145,48 @@ func base64DecodedLen(payload string) int {
 	return size
 }
 
+func inlineImageParts(parts []acp.ImagePartRef) []llm.ImagePart {
+	out := make([]llm.ImagePart, 0, len(parts))
+	for _, p := range parts {
+		out = append(out, llm.ImagePart{DataURL: p.DataURL, Name: p.Name})
+	}
+	return out
+}
+
+// PrepareQueuedFiles saves the images of messages the agent is reading mid-step.
+func PrepareQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedMessage) ([]llm.ImagePart, string, error) {
+	upload, note, err := stageQueuedFiles(cfg, modelID, dir, rows...)
+	if upload == nil {
+		return nil, note, err
+	}
+	upload.commit()
+	return upload.parts, note, nil
+}
+
+// At a turn boundary a hook can still refuse the message. Keep ownership
+// of the staged originals until the prompt has entered the conversation.
+func stageQueuedFiles(cfg *config.Config, modelID, dir string, rows ...QueuedMessage) (*AssetUpload, string, error) {
+	var refs []acp.ImagePartRef
+	for _, row := range rows {
+		refs = append(refs, row.ImageParts...)
+	}
+	images, note := QueuedImagesForModel(cfg, modelID, refs)
+	if len(images) == 0 {
+		return nil, note, nil
+	}
+	upload, err := StageAssets(images, dir)
+	if err != nil {
+		return nil, "", err
+	}
+	offset := 0
+	for _, row := range rows {
+		end := offset + len(row.ImageParts)
+		row.pictures.Apply(images[offset:end])
+		offset = end
+	}
+	return upload, note, nil
+}
+
 // QueuedImagesForModel converts the images of a queued message for delivery to
 // the session's model, and reports the note naming whatever it had to drop.
 //
@@ -147,10 +198,7 @@ func base64DecodedLen(payload string) int {
 // never a failed turn over pictures queued while a multimodal model was
 // selected.
 func QueuedImagesForModel(cfg *config.Config, modelID string, parts []acp.ImagePartRef) (kept []llm.ImagePart, note string) {
-	kept = make([]llm.ImagePart, 0, len(parts))
-	for _, p := range parts {
-		kept = append(kept, llm.ImagePart{DataURL: p.DataURL, Name: p.Name})
-	}
+	kept = inlineImageParts(parts)
 	if len(kept) == 0 || cfg.ModelMultimodal(modelID) {
 		return kept, ""
 	}
@@ -231,12 +279,20 @@ func (s *State) QueueVersion() uint64 {
 	return s.queueVersion
 }
 
+// Wait for any settings-bearing admission to commit or release its slot.
+// Do not hold queueMu while settings are published to observers.
+func (s *State) lockQueueBoundary() {
+	s.queueAdmission.Lock()
+	s.queueMu.Lock()
+	s.queueAdmission.Unlock()
+}
+
 // OpenMessageQueue accepts follow-ups for the turn that is starting.
 //
 // A new turn accepts follow-ups. Unread steer messages from an earlier turn
 // are dropped; after_turn messages retained by Stop remain waiting.
 func (s *State) OpenMessageQueue() {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	// Reopening an already-open queue drops old steer work. A closed queue can
 	// hold a message retained by Stop whose mode was changed while idle; keep
 	// that edit for the next turn.
@@ -257,7 +313,7 @@ func (s *State) OpenMessageQueue() {
 // the turn's own release must not then spend a version and a frame on saying so
 // a second time.
 func (s *State) CloseMessageQueue() []QueuedMessage {
-	s.queueMu.Lock()
+	s.lockQueueBoundary()
 	left := takeSteer(s.queue)
 	changed := s.queueOpen || len(left) > 0
 	s.queue = keepAfterTurn(s.queue)
@@ -290,7 +346,6 @@ func (s *State) EnqueueMessageWithMode(text string, mode QueueMode, parts []acp.
 }
 
 func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, err error) {
-	lang, _ = docs.KnownLang(lang)
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -298,10 +353,25 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if body == "" && len(parts) == 0 {
 		return QueuedMessage{}, fmt.Errorf("queued message is empty")
 	}
+	pictures, err := PreparePictures(inlineImageParts(parts))
+	if err != nil {
+		return QueuedMessage{}, err
+	}
+	return s.enqueuePrepared(body, mode, parts, lang, pictures, nil)
+}
+
+func (s *State) enqueuePrepared(body string, mode QueueMode, parts []acp.ImagePartRef, lang string, pictures *PreparedPictures, apply func() error) (msg QueuedMessage, err error) {
+	lang, _ = docs.KnownLang(lang)
+	if apply != nil {
+		s.queueAdmission.Lock()
+	}
 	s.queueMu.Lock()
 	queued := false
 	defer func() {
 		s.queueMu.Unlock()
+		if apply != nil {
+			s.queueAdmission.Unlock()
+		}
 		if queued {
 			s.notifyQueue()
 		}
@@ -309,14 +379,26 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if !s.queueOpen {
 		return QueuedMessage{}, ErrNoActiveTurn
 	}
-	if len(s.queue) >= MaxQueuedMessages {
+	if len(s.queue)+s.queueReserved >= MaxQueuedMessages {
 		return QueuedMessage{}, ErrQueueFull
+	}
+	if apply != nil {
+		s.queueReserved++
+		s.queueMu.Unlock()
+		func() {
+			defer func() { s.queueMu.Lock(); s.queueReserved-- }()
+			err = apply()
+		}()
+		if err != nil {
+			return QueuedMessage{}, err
+		}
 	}
 	msg = QueuedMessage{
 		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
 		Text:       body,
 		Mode:       mode,
 		ImageParts: append([]acp.ImagePartRef(nil), parts...),
+		pictures:   pictures,
 		Lang:       lang,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
@@ -360,28 +442,29 @@ func (s *State) CancelQueuedMessage(id string) bool {
 // it back whole, images included, so the surface that took it back can put it
 // into its draft exactly as it was written.
 func (s *State) TakeBackQueuedMessage(id string) (QueuedMessage, bool) {
+	taken, _, ok := s.takeBackQueuedMessage(id, 0)
+	return taken, ok
+}
+
+// A client that prepared a bounded response from a snapshot needs the exact
+// queue it saw, and the version of the removal even if a writer races it.
+func (s *State) takeBackQueuedMessage(id string, expected uint64) (QueuedMessage, uint64, bool) {
 	want := strings.TrimSpace(id)
-	if want == "" {
-		return QueuedMessage{}, false
-	}
 	s.queueMu.Lock()
-	var taken QueuedMessage
-	found := false
-	for i, m := range s.queue {
-		if m.ID != want {
-			continue
+	if expected == 0 || s.queueVersion == expected {
+		for i, m := range s.queue {
+			if m.ID != want {
+				continue
+			}
+			s.queue = append(s.queue[:i:i], s.queue[i+1:]...)
+			version := s.bumpQueueLocked()
+			s.queueMu.Unlock()
+			s.notifyQueue()
+			return m, version, true
 		}
-		taken = m
-		s.queue = append(s.queue[:i:i], s.queue[i+1:]...)
-		s.bumpQueueLocked()
-		found = true
-		break
 	}
 	s.queueMu.Unlock()
-	if found {
-		s.notifyQueue()
-	}
-	return taken, found
+	return QueuedMessage{}, 0, false
 }
 
 // SetQueuedMessageMode changes the destination of a message still waiting.
@@ -419,28 +502,55 @@ func (s *State) ClearQueuedMessages() []QueuedMessage {
 	return dropped
 }
 
-// TakeQueuedMessages drains the queue for the step that is about to run and
+// TakeQueuedMessages takes a batch of steer messages for the next step and
 // leaves it open for the next one. This is the mid-turn read: it is what makes
 // a follow-up land between the tool calls the model just made and the request
 // that follows them.
 func (s *State) TakeQueuedMessages() []QueuedMessage {
+	return s.takeQueuedMessages(false)
+}
+
+// ReserveQueuedMessages keeps the batch's slots until each message has
+// entered the conversation or the unread suffix is deferred on failure.
+func (s *State) ReserveQueuedMessages() []QueuedMessage {
+	return s.takeQueuedMessages(true)
+}
+
+// CommitQueuedMessages releases slots once the reserved messages are read.
+func (s *State) CommitQueuedMessages(n int) {
+	if n == 0 {
+		return
+	}
 	s.queueMu.Lock()
-	taken := takeSteer(s.queue)
-	s.queue = keepAfterTurn(s.queue)
+	s.queueReserved -= n
+	s.queueMu.Unlock()
+}
+
+func (s *State) takeQueuedMessages(reserve bool) []QueuedMessage {
+	s.queueMu.Lock()
+	taken, remaining := takeSteerBatch(s.queue)
+	if len(taken) == 0 {
+		// An after_turn-only queue is unchanged. Its version must still
+		// match a take-back prepared before this poll.
+		s.queueMu.Unlock()
+		return nil
+	}
+	s.queue = remaining
+	if reserve {
+		s.queueReserved += len(taken)
+	}
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
 	// The read is a change like any other: the composer holding those cards
 	// has to stop showing them the moment the agent takes them.
-	if len(taken) > 0 {
-		s.notifyQueue()
-	}
+	s.notifyQueue()
 	return taken
 }
 
 // TakeQueuedMessagesOrClose is the turn boundary, and it is one atomic step on
 // purpose. It hands back, in this order of preference:
-//   - every steer message still waiting, as one batch: they were written for
-//     the turn that is ending, so one more run of it answers them together;
+//   - the oldest steer messages that fit one model request together.
+//     The next batch waits for the following step or follow-up turn;
 //   - otherwise the oldest after_turn message on its own: a deferred prompt
 //     gets a run of its own, one at a time, in the order they were queued;
 //
@@ -453,11 +563,15 @@ func (s *State) TakeQueuedMessages() []QueuedMessage {
 // the same lock means a row switched from one mode to the other a moment ago
 // is taken as what it is now, never skipped.
 func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
-	s.queueMu.Lock()
-	taken := takeSteer(s.queue)
+	return s.takeQueuedMessagesOrClose(false)
+}
+
+func (s *State) takeQueuedMessagesOrClose(reserve bool) ([]QueuedMessage, bool) {
+	s.lockQueueBoundary()
+	taken, remaining := takeSteerBatch(s.queue)
 	switch {
 	case len(taken) > 0:
-		s.queue = keepAfterTurn(s.queue)
+		s.queue = remaining
 	case len(s.queue) > 0:
 		// Only after_turn rows are left, oldest first.
 		taken = []QueuedMessage{s.queue[0]}
@@ -468,10 +582,30 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 		s.queueMu.Unlock()
 		return nil, false
 	}
+	if reserve {
+		s.queueReserved += len(taken)
+	}
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
 	s.notifyQueue()
 	return taken, true
+}
+
+// DeferUnreadMessages stops intake on a storage failure. Preserve both
+// the unread part of the batch and anything queued while the write ran.
+// Closing the turn would otherwise discard steer rows, and immediately
+// draining the failed batch again could loop on the same error.
+func (s *State) DeferUnreadMessages(unread []QueuedMessage) {
+	s.lockQueueBoundary()
+	s.queueOpen = false
+	s.queueReserved = max(0, s.queueReserved-len(unread))
+	s.queue = append(append([]QueuedMessage(nil), unread...), s.queue...)
+	for i := range s.queue {
+		s.queue[i].Mode = QueueModeAfterTurn
+	}
+	s.bumpQueueLocked()
+	s.queueMu.Unlock()
+	s.notifyQueue()
 }
 
 // ReturnQueuedMessages puts messages the boundary took back at the head of the
@@ -481,10 +615,16 @@ func (s *State) TakeQueuedMessagesOrClose() ([]QueuedMessage, bool) {
 // losing it. The queue may already be closed; a retained message waits there
 // the same way.
 func (s *State) ReturnQueuedMessages(msgs []QueuedMessage) {
+	s.returnQueuedMessages(msgs, 0)
+}
+
+func (s *State) returnQueuedMessages(msgs []QueuedMessage, reserved int) {
 	if len(msgs) == 0 {
+		s.CommitQueuedMessages(reserved)
 		return
 	}
 	s.queueMu.Lock()
+	s.queueReserved -= reserved
 	s.queue = append(append([]QueuedMessage(nil), msgs...), s.queue...)
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
@@ -509,6 +649,27 @@ func withPromptEcho(ctx context.Context, sessionID string) context.Context {
 func PromptEcho(ctx context.Context, sessionID string) bool {
 	id, _ := ctx.Value(promptEchoKey{}).(string)
 	return id != "" && id == sessionID
+}
+
+// A step can read several steer messages together. Keep the rest in order
+// for the next step once another row would displace a picture from this one.
+func takeSteerBatch(rows []QueuedMessage) (taken, remaining []QueuedMessage) {
+	var count, size int
+	for i, row := range rows {
+		if row.Mode == QueueModeAfterTurn {
+			remaining = append(remaining, row)
+			continue
+		}
+		if p := row.pictures; p != nil {
+			count += p.count
+			size += p.bytes
+			if count > llm.MaxRequestPictures || size > llm.MaxRequestPictureBytes {
+				return taken, append(remaining, rows[i:]...)
+			}
+		}
+		taken = append(taken, row)
+	}
+	return taken, remaining
 }
 
 func takeSteer(rows []QueuedMessage) []QueuedMessage {

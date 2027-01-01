@@ -3,21 +3,18 @@ package session
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/llm"
 )
 
-// UserMessageText is what a text surface - the console, an editor over ACP -
-// shows for the content of a user message: the display text
-// (UserMessageDisplayText) with the files the message was sent with named in
-// front of it, a picture as [image #N] and any other file as [file: name], so
-// a picture attached in the web UI or a Telegram chat is still seen to be
-// there. A prompt typed in the console names its pictures with those markers
-// itself, and is shown as typed.
+// UserMessageText renders a transcript line for the console. Numbers in
+// replayed messages may have been assigned by a different client. Display
+// them without the # that would activate a local clipboard entry on paste.
 func UserMessageText(content string) string {
-	return userMessageText(content, nil)
+	return pictureMarker.ReplaceAllString(userMessageText(content, nil), "[image $1]")
 }
 
 func userMessageText(content string, parts []llm.ImagePart) string {
@@ -32,13 +29,18 @@ func userMessageText(content string, parts []llm.ImagePart) string {
 	return strings.Join(marks, " ") + " " + text
 }
 
+var pictureMarker = regexp.MustCompile(`\[image #([0-9]+)\]`)
+
 // attachmentPlaceholders names the files the <foxxycode_session_assets> note of a
 // message lists (filePathsNote in internal/agent: one "- <path>" line each,
 // the original name in parentheses when the saved one differs).
 func attachmentPlaceholders(content, text string, parts []llm.ImagePart) []string {
 	const open, close = "<foxxycode_session_assets>", "</foxxycode_session_assets>"
 	var out []string
-	images := 0
+	// Console numbering spans the session. A repeated reference to one
+	// picture covers only one file, even when its number is not #1.
+	var named map[string]bool
+	images, next := 0, 0
 	for {
 		start := strings.Index(content, open)
 		if start < 0 {
@@ -56,10 +58,23 @@ func attachmentPlaceholders(content, text string, parts []llm.ImagePart) []strin
 			}
 			name := attachmentName(entry, parts)
 			if isPictureName(name) {
+				if named == nil {
+					named = make(map[string]bool)
+					for _, m := range pictureMarker.FindAllString(text, -1) {
+						named[m] = true
+					}
+				}
 				images++
-				mark := fmt.Sprintf("[image #%d]", images)
-				if !strings.Contains(text, mark) {
-					out = append(out, mark)
+				if images <= len(named) {
+					continue
+				}
+				for {
+					next++
+					mark := fmt.Sprintf("[image #%d]", next)
+					if !named[mark] {
+						out = append(out, mark)
+						break
+					}
 				}
 			} else {
 				out = append(out, "[file: "+name+"]")

@@ -99,10 +99,37 @@ func (h *Handler) readEventsOnce(ctx context.Context) error {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 		return h.remoteError(res, body)
 	}
+	// Reload the catalog off the SSE reader. A slow models endpoint must
+	// not hold up the queue or permission prompts. Coalesce successive
+	// reloads, and discard replies from before the latest invalidation.
+	catalogCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	refresh := make(chan struct{}, 1)
+	h.eventsWG.Add(1)
+	go func() {
+		defer h.eventsWG.Done()
+		for {
+			select {
+			case <-catalogCtx.Done():
+				return
+			case <-refresh:
+				if err := h.refreshModels(catalogCtx); err != nil && catalogCtx.Err() == nil {
+					h.log.Debug("refresh remote models", "error", err)
+				}
+			}
+		}
+	}()
 	h.beginDetachedPromptSnapshot()
 	return readSSE(res.Body, func(f sseFrame) error {
 		if ctx.Err() != nil {
 			return errStopStream
+		}
+		if f.event == "ready" || f.event == "config_reloaded" {
+			h.invalidateCatalog()
+			select {
+			case refresh <- struct{}{}:
+			default:
+			}
 		}
 		h.applyEventFrame(f)
 		return nil

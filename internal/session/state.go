@@ -319,6 +319,11 @@ type State struct {
 	// settingsRev is the number of the last change of a setting a model
 	// request reads (SettingsRevision).
 	settingsRev atomic.Uint64
+	// Permanent choices explicitly set on this live session, even when
+	// the operator chose the initial value. Guarded by mu.
+	writtenDefaults []string
+	// settingsWriteMu orders conditional prompt metadata with PATCH and queue writes.
+	settingsWriteMu sync.Mutex
 	// snapshotMu orders settings reads and version assignment across publishers and readers.
 	snapshotMu sync.Mutex
 	// publishedSettings is the version of the last snapshot published.
@@ -378,9 +383,11 @@ type State struct {
 	// queue holds the follow-ups written while the current turn runs, read by
 	// the ReAct loop at its next step (turn_queue.go). queueOpen gates admission;
 	// after_turn messages can remain after Stop, but none survives a restart.
-	queueMu   sync.Mutex
-	queue     []QueuedMessage
-	queueOpen bool
+	queueAdmission sync.Mutex // serializes settings-bearing writes with the turn boundary
+	queueMu        sync.Mutex
+	queue          []QueuedMessage
+	queueOpen      bool
+	queueReserved  int // slots for unread batches that may have to be returned
 	// queueVersion counts the changes, so a client told about the queue down
 	// two different connections can tell which answer is the newer one.
 	queueVersion uint64
@@ -395,6 +402,7 @@ type State struct {
 	// follow-up: set by the manager for a run its turn boundary starts from the
 	// queue (MarkNextPromptQueued). Turn-scoped, never persisted.
 	nextPromptQueued bool
+	nextPromptSlots  int // reserved until AddMessage records this prompt
 
 	// turnSender is where the current turn publishes its updates, kept so a
 	// queue change made from outside the turn's goroutine reaches the clients
@@ -1024,10 +1032,25 @@ func (s *State) touchPersist() {
 	}
 }
 
+// noteDefaultLocked distinguishes an explicit choice from a fresh session's
+// inherited defaults. Turn overrides never mark a permanent choice.
+func (s *State) noteDefaultLocked(name string) {
+	if !slices.Contains(s.writtenDefaults, name) {
+		s.writtenDefaults = append(s.writtenDefaults, name)
+	}
+}
+
+func (s *State) defaultWrites() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.writtenDefaults)
+}
+
 // SetMode updates the session mode (accepts string for interface compatibility).
 func (s *State) SetMode(mode string) {
 	s.mu.Lock()
 	s.Mode = Mode(mode)
+	s.noteDefaultLocked(SettingMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1044,6 +1067,7 @@ func (s *State) GetMode() string {
 func (s *State) SetPermissionMode(mode string) {
 	s.mu.Lock()
 	s.PermissionMode = mode
+	s.noteDefaultLocked(SettingPermissionMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1061,6 +1085,7 @@ func (s *State) RestorePermissionModeWithoutPersist(mode string) {
 	}
 	s.mu.Lock()
 	s.PermissionMode = mode
+	s.noteDefaultLocked(SettingPermissionMode)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 }
@@ -1083,6 +1108,7 @@ func (s *State) GetSelectedModelID() string {
 func (s *State) SetSelectedModelID(id string) {
 	s.mu.Lock()
 	s.SelectedModelID = id
+	s.noteDefaultLocked(SettingModel)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1121,6 +1147,7 @@ func (s *State) GetSelectedReasoning() string {
 func (s *State) SetSelectedReasoning(level string) {
 	s.mu.Lock()
 	s.SelectedReasoning = level
+	s.noteDefaultLocked(SettingReasoning)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1138,6 +1165,7 @@ func (s *State) GetSelectedToolset() string {
 func (s *State) SetSelectedToolset(name string) {
 	s.mu.Lock()
 	s.SelectedToolset = name
+	s.noteDefaultLocked(SettingToolset)
 	s.mu.Unlock()
 	s.bumpSettingsRevision()
 	s.touchPersist()
@@ -1147,6 +1175,9 @@ func (s *State) SetSelectedToolset(name string) {
 // with: the running turn's own (--once, --count=N), else the session's pick;
 // "" when neither picked one, which follows the model (config.ResolveToolset).
 func (s *State) EffectiveToolset() string {
+	if r := s.pictureRoute(); r != nil {
+		return r.toolset
+	}
 	if turn := s.TurnSetting(SettingToolset); turn != "" {
 		return turn
 	}
@@ -1201,6 +1232,9 @@ func (s *State) ContextWindow(cfg *config.Config) (tokens int, source string) {
 
 // EffectiveModelID returns the model id used for LLM calls for this session.
 func (s *State) EffectiveModelID(cfg *config.Config) string {
+	if r := s.pictureRoute(); r != nil {
+		return r.model
+	}
 	// The running turn's own model wins while the configuration still knows it.
 	if turn := s.TurnSetting(SettingModel); turn != "" && cfg != nil && cfg.FindModelEntry(turn) != nil {
 		return turn
@@ -1263,15 +1297,20 @@ func normalizeModelID(cfg *config.Config, id string) string {
 
 // AddMessage appends a message to the conversation history.
 func (s *State) AddMessage(msg llm.Message) {
+	var slots int
 	s.mu.Lock()
 	if msg.Role == llm.RoleUser && s.nextPromptQueued {
 		msg.Queued = true
 		s.nextPromptQueued = false
+		slots, s.nextPromptSlots = s.nextPromptSlots, 0
 	}
 	placePendingArtifacts(s.Messages, &msg)
 	s.Messages = append(s.Messages, msg)
 	s.markMessagesAppended()
 	s.mu.Unlock()
+	if slots != 0 {
+		s.CommitQueuedMessages(slots)
+	}
 	s.touchPersist()
 }
 
@@ -1849,7 +1888,12 @@ func (s *State) SetTurnSender(sender acp.UpdateSender) {
 // any run does; the marker makes it read in the transcript like a follow-up
 // the loop picked up between two steps (Queued).
 func (s *State) MarkNextPromptQueued() {
+	s.markNextPromptQueued(0)
+}
+
+func (s *State) markNextPromptQueued(slots int) {
 	s.mu.Lock()
+	s.nextPromptSlots = slots
 	s.nextPromptQueued = true
 	s.mu.Unlock()
 }
@@ -1857,10 +1901,14 @@ func (s *State) MarkNextPromptQueued() {
 // ClearNextPromptQueued withdraws the marker when the run recorded no message,
 // for instance a prompt a UserPromptSubmit hook refused, so it cannot land on
 // the prompt of a later turn.
-func (s *State) ClearNextPromptQueued() {
+// It returns the number of unconsumed queue slots still held by the caller.
+func (s *State) ClearNextPromptQueued() int {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.nextPromptQueued = false
-	s.mu.Unlock()
+	slots := s.nextPromptSlots
+	s.nextPromptSlots = 0
+	return slots
 }
 
 // TurnSender returns that sender, or nil when no turn is running.

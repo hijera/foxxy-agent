@@ -37,11 +37,25 @@ type questRequest struct {
 // UI goroutine; manager methods that can emit updates are only ever invoked
 // from worker goroutines, so posting never deadlocks the UI.
 type sender struct {
-	app *App
+	app        *App
+	onResponse func()
 }
 
 // SendSessionUpdate queues one update for the UI loop.
 func (s *sender) SendSessionUpdate(sessionID string, update interface{}) error {
+	// Preparing and HTTP headers can precede model selection. A provider
+	// response confirms routing, so further selections need not wait for
+	// the entire agent loop. Errors without a response release on return.
+	if s.onResponse != nil {
+		switch u := update.(type) {
+		case acp.MessageChunkUpdate:
+			if u.SessionUpdate == acp.UpdateTypeAgentMessageChunk {
+				s.onResponse()
+			}
+		case acp.ToolCallUpdate:
+			s.onResponse()
+		}
+	}
 	select {
 	case s.app.updatesCh <- updateMsg{sessionID: sessionID, update: update}:
 	case <-s.app.closed:

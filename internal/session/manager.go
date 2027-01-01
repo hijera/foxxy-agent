@@ -1469,10 +1469,34 @@ func (r *TurnRestriction) Allows(name string) bool {
 	return false
 }
 
+// ErrModelRefusesFiles is returned when the model selected at turn
+// admission no longer accepts attachments required by the client.
+var ErrModelRefusesFiles = errors.New("the active model does not accept attachments")
+
+// FileModelError identifies the model that refused the files, even after
+// a temporary choice has expired and the session default is visible again.
+type FileModelError struct{ Model string }
+
+func (e *FileModelError) Error() string { return ErrModelRefusesFiles.Error() }
+func (e *FileModelError) Unwrap() error { return ErrModelRefusesFiles }
+
 // PromptRunOpts configures HandleSessionPromptWithSender for HTTP paths that acquire the
 // turn lock themselves - streaming ones before committing SSE headers, non-streaming ones
 // before opening a relay for watchers.
 type PromptRunOpts struct {
+	// RequirePictures guarantees the current prompt fits the model's
+	// picture budget and rejects a switch to a text-only model.
+	RequirePictures bool
+	// PreparedPictures is set when delivery was checked before opening a stream.
+	PreparedPictures *PreparedPictures
+	// Upload holds originals staged by HTTP under the composer's turn lock.
+	Upload *AssetUpload
+	// HTTP profile selections and inline commands commit together against
+	// the revision observed before staging the files.
+	PictureSettings SettingsChange
+	// SettingsRevision guards inline commands, including text-only prompts.
+	SettingsRevision *uint64
+
 	// SkipUsagePublish turns off the provider usage refresh a finished turn
 	// normally triggers (provider_usage.go). Surfaces that cannot show the
 	// numbers set it: foxxycode -p, the messenger gateway, the background wake.
@@ -1921,6 +1945,47 @@ func (m *Manager) BeginSessionWork(ctx context.Context, sessionID string) (conte
 	return m.beginTurn(ctx, sessionID, state, turnAdmission{publishUsage: true, noQueue: true})
 }
 
+// Check required files before applying commands or writing assets. HTTP has
+// already done this before applying metadata. The model is checked again
+// under the turn lock in case another client has changed it in the meantime.
+func (m *Manager) preparePromptPictures(state *State, params acp.SessionPromptParams, opts *PromptRunOpts, operatorTurn bool) (*PreparedPictures, error) {
+	if opts == nil || len(params.ImageParts) == 0 {
+		return nil, nil
+	}
+	if opts.PreparedPictures != nil || !opts.RequirePictures {
+		return opts.PreparedPictures, nil
+	}
+	for _, file := range params.ImageParts {
+		if err := ValidateInlineFile(file.DataURL); err != nil {
+			return nil, err
+		}
+	}
+	if operatorTurn {
+		cfg := m.activeCfg()
+		var text string
+		if !opts.SettingsTaken {
+			for _, block := range params.Prompt {
+				if block.Type == acp.ContentTypeText {
+					text = block.Text
+					break
+				}
+			}
+		}
+		model := PromptModelID(state.SessionModelID(cfg), state.TurnOverrides(), text)
+		if opts.SettingsTaken {
+			for _, ch := range opts.TurnSettings {
+				if ch.Model != nil {
+					model = *ch.Model
+				}
+			}
+		}
+		if !cfg.ModelMultimodal(model) {
+			return nil, &FileModelError{Model: model}
+		}
+	}
+	return PreparePictures(inlineImageParts(params.ImageParts))
+}
+
 // HandleSessionPromptWithSender runs a prompt turn using sender for agent updates (e.g. SSE over HTTP).
 func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.SessionPromptParams, sender acp.UpdateSender, opts *PromptRunOpts) (*acp.SessionPromptResult, error) {
 	started := time.Now()
@@ -1952,25 +2017,33 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// not a chain's kickoff. Only such a turn reads settings commands and
 	// consumes the settings armed for the next turns (settings.go).
 	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil && !chainKickoff)
+	prepared, err := m.preparePromptPictures(state, params, opts, operatorTurn)
+	if err != nil {
+		return nil, err
+	}
 	var turnSettings []SettingsChange
-	if operatorTurn {
-		if opts != nil && opts.SettingsTaken {
-			turnSettings = opts.TurnSettings
-		} else {
-			// A messenger user who is not the bot's admin changes the
-			// settings of the chat's session only.
-			restricted := opts != nil && opts.Restriction != nil
-			taken, err := m.takeSettingsCommands(ctx, params.SessionID, params.Prompt, "command", restricted)
-			if err != nil {
-				return nil, err
-			}
-			if taken.Handled {
-				AnnounceSettingsNotice(sender, params.SessionID, taken.Notice)
-				return &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn, SettingsNotice: taken.Notice}, nil
-			}
-			params.Prompt = taken.Prompt
-			turnSettings = taken.TurnChanges
+	var revision *uint64
+	if opts != nil && opts.SettingsRevision != nil {
+		expected := *opts.SettingsRevision
+		revision = &expected
+	}
+	takeCommands := operatorTurn && (opts == nil || !opts.SettingsTaken)
+	if operatorTurn && opts != nil && opts.SettingsTaken {
+		turnSettings = opts.TurnSettings
+	}
+	restricted := opts != nil && opts.Restriction != nil
+	// Only text-only submissions can be handled without a turn. A
+	// prompt with files takes its commands after the originals are safe.
+	if takeCommands && len(params.ImageParts) == 0 {
+		taken, err := m.takeSettingsCommands(params.SessionID, params.Prompt, "command", restricted, revision)
+		if err != nil {
+			return nil, err
 		}
+		if taken.Handled {
+			AnnounceSettingsNotice(sender, params.SessionID, taken.Notice)
+			return &acp.SessionPromptResult{StopReason: acp.StopReasonEndTurn, SettingsNotice: taken.Notice}, nil
+		}
+		params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
 	}
 
 	// The first prompt that is more than settings commands writes a deferred
@@ -1994,15 +2067,53 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	defer finish()
 
-	if operatorTurn {
-		// Installed under the turn lock, so the turn this prompt starts is the
-		// one that takes them; then this turn consumes one of every override.
-		for _, ch := range turnSettings {
-			if _, err := m.ApplySessionSettings(turnCtx, params.SessionID, ch); err != nil {
-				return nil, err
+	var parts []llm.ImagePart
+	var upload *AssetUpload
+	if len(params.ImageParts) != 0 {
+		if opts != nil && opts.SkipTurnLock {
+			upload = opts.Upload
+		}
+		if upload == nil {
+			upload, err = StageAssets(inlineImageParts(params.ImageParts), state.GetPersistedSessionDir())
+			if err != nil {
+				m.log.Warn("save uploaded files to assets", "error", err)
+				return nil, ErrAttachmentSave
+			}
+			defer upload.Discard()
+		}
+		parts = upload.parts
+		prepared.Apply(parts)
+		if takeCommands {
+			taken, change, err := splitPromptSettings(params.Prompt, "command", restricted, true)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrInvalidPictureSettings, err)
+			}
+			params.Prompt, turnSettings = taken.Prompt, taken.TurnChanges
+			if !change.Empty() {
+				turnSettings = append([]SettingsChange{change}, turnSettings...)
 			}
 		}
-		if m.beginOperatorTurnSettings(params.SessionID, state) {
+	}
+
+	if operatorTurn {
+		var active bool
+		if len(parts) != 0 {
+			if opts != nil && !opts.PictureSettings.Empty() {
+				turnSettings = append([]SettingsChange{opts.PictureSettings}, turnSettings...)
+			}
+			active, err = m.admitPictureSettings(params.SessionID, state, turnSettings, opts, upload)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			for _, ch := range turnSettings {
+				if _, _, err := m.commitSessionSettings(params.SessionID, ch, revision); err != nil {
+					return nil, err
+				}
+			}
+			active = m.beginOperatorTurnSettings(params.SessionID, state)
+		}
+		if active {
 			defer m.endTurnSettings(params.SessionID, state)
 		} else {
 			defer state.EndTurnSettings()
@@ -2079,32 +2190,33 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// (HydrateSessionPlanMentions inlines the document) instead of turning
 	// into a run request, in an ask session and in an ask turn alike.
 	askMode := state.EffectiveMode() == string(ModeAsk)
-	planMentionRuns := !askMode && state.GetMode() != string(ModeAsk)
+	sessionMode := state.GetMode()
+	if upload != nil && upload.settings != nil {
+		askMode = upload.settings.mode == string(ModeAsk)
+		sessionMode = upload.settings.sessionMode
+	}
+	planMentionRuns := !askMode && sessionMode != string(ModeAsk)
 	var goalCmd GoalCommand
 	if operatorTurn {
 		goalCmd = goalCommandOf(params.Prompt)
 	}
 
+	if len(parts) > 0 && opts != nil && opts.RequirePictures {
+		cfg := m.activeCfg()
+		model := state.EffectiveModelID(cfg)
+		if upload.settings != nil {
+			model = upload.settings.model
+		}
+		if !cfg.ModelMultimodal(model) {
+			return nil, &FileModelError{Model: model}
+		}
+	}
+
 	// A restricted turn (a messenger user who is not the bot's admin) does not
 	// run a plan: running one switches the session's mode, which is the
 	// admins' to change. Its text goes to the model as an ordinary prompt.
-	restricted := opts != nil && opts.Restriction != nil
 	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted {
-		if err := refuseAskModePlanRun(state, slug); err != nil {
-			return nil, err
-		}
-		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender)
-	}
-
-	if len(params.ImageParts) > 0 {
-		parts := make([]llm.ImagePart, len(params.ImageParts))
-		for i, p := range params.ImageParts {
-			parts[i] = llm.ImagePart{DataURL: p.DataURL, Name: p.Name}
-		}
-		if err := SavePartsToAssets(parts, sessionDir); err != nil {
-			m.log.Warn("save uploaded files to assets", "error", err)
-		}
-		state.SetPendingImageParts(parts)
+		return m.runPlanAdmitted(turnCtx, params.SessionID, slug, state, sender, upload)
 	}
 
 	cwdAbs, err := filepath.Abs(state.GetCWD())
@@ -2117,7 +2229,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted && goalCmd.Kind == GoalCommandNone {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
-			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender)
+			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, upload)
 		}
 	}
 	// The "@" references of the prompt are resolved once, here, into
@@ -2140,9 +2252,15 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		}
 	}()
 
+	if err := m.commitUpload(state, upload, false); err != nil {
+		return nil, err
+	}
 	ranRunner = true
 	m.log.DebugContext(ctx, "session.prompt.prepared", "session", params.SessionID, "elapsed_ms", time.Since(started).Milliseconds())
 	MarkTurnRan(turnCtx)
+	// Publish only to the runner for this prompt, after preparation and
+	// early command returns. runSupervisedTurn clears unused files.
+	state.SetPendingImageParts(parts)
 	run, err := m.runSupervisedTurn(turnCtx, state, hydrated, sender, opts, goalCmd, "")
 	if err != nil {
 		state.TakeTurnStopNotice()
@@ -2197,7 +2315,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	var queuedAnswered bool
 	// fork(queue-output-limit): deliver unread steering before deferred prompts after an output cap.
 	for run.allowsQueue() && turnCtx.Err() == nil {
-		queued, more := state.TakeQueuedMessagesOrClose()
+		queued, more := state.takeQueuedMessagesOrClose(true)
 		if !more {
 			break
 		}
@@ -2217,7 +2335,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			followUps++
 		}
 		if over {
-			state.ReturnQueuedMessages(queued)
+			state.returnQueuedMessages(queued, len(queued))
 			left := state.CloseMessageQueue()
 			switch {
 			case len(left) > 0:
@@ -2231,30 +2349,23 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 			}
 			break
 		}
-		var refs []acp.ImagePartRef
-		for _, q := range queued {
-			refs = append(refs, q.ImageParts...)
-		}
-		// The same rule the mid-turn read applies (QueuedImagesForModel): a
-		// message queued while the model took images is delivered without them,
-		// and names what it lost in the prompt, if the model has since been
-		// switched to one that takes none. Never a failed run over pictures.
 		cfg := m.activeCfg()
-		images, droppedNote := QueuedImagesForModel(cfg, state.EffectiveModelID(cfg), refs)
+		queuedUpload, droppedNote, saveErr := stageQueuedFiles(cfg, state.EffectiveModelID(cfg), sessionDir, queued...)
 		if droppedNote != "" {
-			m.log.Warn("queued images dropped for a model that takes none",
-				"session_id", params.SessionID, "images", len(refs))
+			m.log.Warn("queued images dropped for a model that takes none", "session_id", params.SessionID, "messages", len(queued))
 		}
-		if len(images) > 0 {
-			if saveErr := SavePartsToAssets(images, sessionDir); saveErr != nil {
-				m.log.Warn("save queued files to assets", "error", saveErr)
-			}
-			state.SetPendingImageParts(images)
+		if saveErr != nil {
+			m.log.Warn("save queued files to assets", "error", saveErr)
+			state.DeferUnreadMessages(queued)
+			outcome = ActivityOutcomeFailure
+			state.AppendUILogError(CountUserTurns(state.GetMessages()), ErrQueuedAttachmentSave.Error())
+			return nil, ErrQueuedAttachmentSave
 		}
-		// No client typed this prompt into its view of the turn, so the run
-		// announces it (PromptEcho) before it answers it.
+		if queuedUpload != nil {
+			state.SetPendingImageParts(queuedUpload.parts)
+		}
 		rev := state.MessagesRev()
-		state.MarkNextPromptQueued()
+		state.markNextPromptQueued(len(queued))
 		// The capped answer and its notice are already in the transcript. A
 		// queued answer has its own ending and must not return the old notice.
 		state.TakeTurnStopNotice()
@@ -2309,23 +2420,25 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		if run.interruption != nil {
 			interruption = run.interruption
 		}
-		state.ClearNextPromptQueued()
+		reserved := state.ClearNextPromptQueued()
 		// The run ended before its prompt entered the conversation - a Stop that
 		// landed first, a hook that refused the text - and the check is the
 		// conversation rather than the context: a refusal returns without
 		// cancelling anything, and its message is as unread as one a Stop took.
 		unread := !run.handledGoal && state.MessagesRev() == rev
 		if !unread {
+			queuedUpload.commit()
+			state.CommitQueuedMessages(reserved)
 			queuedAnswered = true
-		}
-		if unread {
+		} else {
+			state.SetPendingImageParts(nil)
+			queuedUpload.Discard()
 			// Nothing read the batch. An after_turn message waits again, as Stop
 			// promises, and the images it was to carry are not left for the next
 			// prompt. Unread steer messages were written for a turn that is now
 			// over and go the way Stop drops them - said so, not silently.
-			state.TakePendingImageParts()
 			kept := keepAfterTurn(queued)
-			state.ReturnQueuedMessages(kept)
+			state.returnQueuedMessages(kept, reserved)
 			if dropped := len(queued) - len(kept); dropped > 0 {
 				m.log.Warn("message queue follow-up ended before it was read; unread steer messages dropped",
 					"session_id", params.SessionID, "dropped", dropped)

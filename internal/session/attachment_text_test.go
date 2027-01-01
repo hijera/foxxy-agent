@@ -18,12 +18,22 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 		{
 			"only the picture already named is skipped",
 			"See [image #1]" + note("- /a/a.png", "- /a/b.jpg", "- /a/book.pdf (book (copy).pdf)"),
-			"[image #2] [file: book (copy).pdf] See [image #1]",
+			"[image 2] [file: book (copy).pdf] See [image 1]",
 		},
 		{
-			"a console prompt keeps its own markers",
+			"console numbers remain visible without activating the clipboard",
 			"[image #1] what is circled here?" + note("- /h/sessions/s/assets/pasted-1.png"),
-			"[image #1] what is circled here?",
+			"[image 1] what is circled here?",
+		},
+		{
+			"numbering continues across prompts",
+			"describe [image #2]" + note("- /a/pasted-2.png"),
+			"describe [image 2]",
+		},
+		{
+			"repeated marker leaves one unnamed picture",
+			"[image #7] and [image #7]" + note("- /a/shared.png", "- /a/cat.png"),
+			"[image 1] [image 7] and [image 7]",
 		},
 		{
 			"pictures and a file sent from the web UI",
@@ -32,12 +42,12 @@ func TestUserMessageTextNamesTheFilesAMessageCameWith(t *testing.T) {
 				"- /h/sessions/s/assets/shot_1.jpg (shot.jpg)",
 				"- /h/sessions/s/assets/report.pdf",
 			),
-			"[image #1] [image #2] [file: report.pdf] describe them",
+			"[image 1] [image 2] [file: report.pdf] describe them",
 		},
 		{
 			"a picture alone",
 			note("- /h/sessions/s/assets/photo.webp"),
-			"[image #1]",
+			"[image 1]",
 		},
 		{
 			"literal parentheses and disambiguated names",

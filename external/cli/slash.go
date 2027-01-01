@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
@@ -33,7 +35,7 @@ func (a *App) dispatchSlash(text string) bool {
 		}
 		return true
 	}
-	if a.dispatchSettings(trimmed, fields) {
+	if a.dispatchSettings(text, fields) {
 		return true
 	}
 	switch cmd {
@@ -85,7 +87,8 @@ func (a *App) dispatchSlash(text string) bool {
 // /permissions opens its picker. Commands followed by a message are not
 // taken here: the prompt goes to the agent, whose manager takes them before
 // the turn that message starts, so both halves land in the same turn.
-func (a *App) dispatchSettings(trimmed string, fields []string) bool {
+func (a *App) dispatchSettings(text string, fields []string) bool {
+	trimmed := strings.TrimSpace(text)
 	cmd, ok := session.LookupSettingsCommand(fields[0])
 	if !ok {
 		return false
@@ -106,24 +109,23 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 		case session.SettingPermissionMode:
 			a.openPermissionSelector()
 			return true
+		case session.SettingToolset:
+			a.openToolsetSelector()
+			return true
 		}
 	}
 	line, err := session.ParseSettingsCommands(trimmed)
 	if err != nil {
+		a.restoreDraft(text)
 		a.appendStatus(roleWarning, err.Error())
 		return true
 	}
 	if line.Empty() || strings.TrimSpace(line.Rest) != "" {
-		// A typed "/model <id> <prompt>" is a session-scoped pick on this
-		// surface even though the manager applies it inside the turn: the
-		// console remembers it like a menu pick (turn-scoped forms live in
-		// line.Turns and never reach this).
-		if m := line.Session.Model; m != nil && slices.Contains(a.modelIDs(), *m) {
-			a.rememberModel(*m)
-		}
+		// A prompt can still be refused. Its model follows admission.
 		return false
 	}
 	if a.busyWithLocalShell() {
+		a.restoreDraft(text)
 		return true
 	}
 	// Bare session-scoped commands (e.g. "/model <id>") are remembered
@@ -140,26 +142,247 @@ func (a *App) dispatchSettings(trimmed string, fields []string) bool {
 	return true
 }
 
+// A standalone permission pick can pass a compound command waiting for
+// image delivery. Serialize only the actual permission writes, so a newer
+// successful pick cannot be undone by the delayed command.
+type permissionOrder struct {
+	next    uint64 // assigned by the UI before dispatch
+	mu      sync.Mutex
+	applied atomic.Uint64 // UI can check completion without waiting on I/O
+}
+
+func (a *App) nextPermission() (*permissionOrder, uint64) {
+	if a.permissionOrder == nil {
+		a.permissionOrder = make(map[string]*permissionOrder)
+	}
+	order := a.permissionOrder[a.sessionID]
+	if order == nil {
+		order = &permissionOrder{}
+		a.permissionOrder[a.sessionID] = order
+	}
+	order.next++
+	return order, order.next
+}
+
+// An inline permission command belongs to the original submission, even
+// when it waits for a selector, a queue choice or a busy-session retry.
+type promptPermission struct {
+	order *permissionOrder
+	seq   uint64
+}
+
+func (a *App) promptPermission(text string) promptPermission {
+	line, err := session.ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return promptPermission{}
+	}
+	hasPermission := func(c session.SettingsChange) bool { return c.PermissionMode != nil }
+	if !hasPermission(line.Session) && !slices.ContainsFunc(line.Turns, hasPermission) {
+		return promptPermission{}
+	}
+	order, seq := a.nextPermission()
+	return promptPermission{order, seq}
+}
+
+func (p promptPermission) current(text string) string {
+	if p.order == nil || p.order.applied.Load() <= p.seq {
+		return text
+	}
+	line, err := session.ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return text
+	}
+	changes := append([]session.SettingsChange{line.Session}, line.Turns...)
+	for i := range changes {
+		changes[i].PermissionMode = nil
+	}
+	if prefix := session.FormatSettingsCommands(changes); prefix != "" {
+		return prefix + "\n" + line.Rest
+	}
+	return line.Rest
+}
+
 // applySettings sends settings changes to the manager in order. The notice
 // comes back as a session_settings update (updates.go), which is where the
 // footer follows the change too.
 func (a *App) applySettings(changes ...session.SettingsChange) {
 	sessionID := a.sessionID
-	// A worker, like the turn: the setter writes the session bundle, and
-	// JoinWorkers lets that write finish before the process exits.
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
+	// Permission changes affect the next tool call of an active turn.
+	// Keep them ordered with one another, even while a model is pending.
+	permissions := len(changes) == 1 && changes[0].PermissionMode != nil &&
+		changes[0].Model == nil && changes[0].Reasoning == nil && changes[0].Mode == nil && changes[0].Toolset == nil
+	var order *permissionOrder
+	var seq uint64
+	if slices.ContainsFunc(changes, func(ch session.SettingsChange) bool { return ch.PermissionMode != nil }) {
+		order, seq = a.nextPermission()
+	}
+	apply := func(ch session.SettingsChange) bool {
+		if ch.PermissionMode != nil {
+			order.mu.Lock()
+			defer order.mu.Unlock()
+			if seq < order.applied.Load() {
+				ch.PermissionMode = nil
+				if ch.Empty() {
+					return true
+				}
+			}
+		}
+		ch.Source = "console"
+		snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
+		if err != nil {
+			_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
+			return false
+		}
+		if ch.PermissionMode != nil {
+			order.applied.Store(seq)
+		}
+		_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
+		return true
+	}
+	a.orderWrite(sessionID, permissions, func() bool {
 		for _, ch := range changes {
-			ch.Source = "console"
-			snap, err := a.mgr.ApplySessionSettings(context.Background(), sessionID, ch)
-			if err != nil {
-				_ = a.Sender().SendSessionUpdate(sessionID, statusErr{msg: err.Error()})
+			if !apply(ch) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func (a *App) orderSettings(sessionID string, apply func() bool) {
+	a.orderWrite(sessionID, false, apply)
+}
+
+// Register each selection immediately. If a submission is waiting for its
+// predecessor, start this worker only after the UI has dispatched that
+// submission. Later submissions already belong to this selection.
+func (a *App) orderWrite(id string, permissions bool, apply func() bool) {
+	lane := &a.settingsTail
+	if permissions {
+		lane = &a.permissionTail
+	}
+	if *lane == nil {
+		*lane = make(map[string]*settingsWrite)
+	}
+	tail := *lane
+	prev := tail[id]
+	write := &settingsWrite{done: make(chan struct{})}
+	tail[id] = write
+	start := func() {
+		write.deferred = false
+		sends := a.imageSends[id]
+		if permissions {
+			sends = nil
+		} else {
+			delete(a.imageSends, id)
+		}
+		sends.after(func() {
+			a.workers.Go(func() {
+				defer close(write.done)
+				if prev != nil {
+					select {
+					case <-prev.done:
+					case <-a.closed:
+						return
+					}
+				}
+				success := apply()
+				a.postUI(func() {
+					if tail[id] == write {
+						delete(tail, id)
+					}
+					for _, resume := range write.waiting {
+						resume(success)
+					}
+				})
+			})
+		})
+	}
+	if prev != nil && prev.deferred {
+		write.deferred = true
+		prev.waiting = append(prev.waiting, func(bool) { start() })
+		return
+	}
+	start()
+}
+
+type settingsWrite struct {
+	done     chan struct{}
+	waiting  []func(bool)
+	deferred bool
+}
+
+// Leave the UI responsive while a previous command selects the model.
+// Freeze the attachments now, before the next edit or session switch.
+func (a *App) waitForSettings(text string, independent []acp.ImagePartRef, menu bool, permission promptPermission, resume func(string, []acp.ImagePartRef)) bool {
+	id := a.sessionID
+	writes := []*settingsWrite{a.settingsTail[id], a.permissionTail[id]}
+	if a.resumingSubmit || (writes[0] == nil && writes[1] == nil) {
+		return false
+	}
+	files := append(independent, a.imagePartsFor(text)...)
+	draft, _ := submittedDraft(text, files)
+	a.holdPromptImages(text, independent, 1)
+	// The submission itself occupies a place in the model sequence. Even
+	// when only permissions are pending, a later model must wait for it.
+	if a.settingsTail == nil {
+		a.settingsTail = make(map[string]*settingsWrite)
+	}
+	gate := &settingsWrite{done: make(chan struct{}), deferred: true}
+	a.settingsTail[id] = gate
+	pending, success := 0, true
+	var ready func(bool)
+	ready = func(ok bool) {
+		success = success && ok
+		pending--
+		if pending != 0 {
+			return
+		}
+		// A later standalone permission can run ahead of this submission.
+		// Let it finish before deciding whether the inline pick still applies.
+		if tail := a.permissionTail[id]; permission.order != nil && tail != nil {
+			pending++
+			tail.waiting = append(tail.waiting, ready)
+			return
+		}
+		defer func() {
+			if a.settingsTail[id] == gate {
+				delete(a.settingsTail, id)
+			}
+			close(gate.done)
+			for _, next := range gate.waiting {
+				next(success)
+			}
+		}()
+		draft = permission.current(draft)
+		if id != a.sessionID {
+			if menu {
 				return
 			}
-			_ = a.Sender().SendSessionUpdate(sessionID, settingsApplied{settings: snap})
+			r := a.otherReturns[id]
+			r.holdPromptImages(text, independent, -1)
+			r.holdReturn(queueResult{text: draft, images: files})
+			a.saveReturns(id, r)
+			return
 		}
-	}()
+		a.holdPromptImages(text, independent, -1)
+		if !success {
+			if !menu {
+				a.restoreRefusedDraft(draft, files, independent)
+			}
+			return
+		}
+		a.resumingSubmit = true
+		defer func() { a.resumingSubmit = false }()
+		resume(draft, independent)
+	}
+	for _, write := range writes {
+		if write != nil {
+			pending++
+			write.waiting = append(write.waiting, ready)
+		}
+	}
+	return true
 }
 
 // settingsApplied is an internal update carrying the snapshot a change
@@ -193,8 +416,46 @@ func (a *App) applySettingsSnapshot(snap acp.SessionSettings) {
 		a.foot.SetSession("", a.modeID)
 	}
 	a.foot.SetSettings(snap.PermissionMode, snap.Overrides)
+	a.foot.SetToolset(snap.Toolset)
+	a.adoptToolsetOption(snap)
 	a.refreshFooterModel()
 	a.screen.RequestRender()
+}
+
+// adoptToolsetOption brings the toolset option in line with a settings
+// snapshot: the presets and the session's toolset, or no option while the
+// snapshot names no preset. It is how a console over --remote hears that the
+// server's presets changed, since its picker reads this option.
+func (a *App) adoptToolsetOption(snap acp.SessionSettings) {
+	opts := make([]acp.ConfigOption, 0, len(a.configOpts)+1)
+	at := -1
+	for _, o := range a.configOpts {
+		if o.ID == "toolset" {
+			at = len(opts)
+			continue
+		}
+		opts = append(opts, o)
+	}
+	if len(snap.ToolsetChoices) > 0 {
+		values := make([]acp.ConfigOptionValue, 0, len(snap.ToolsetChoices))
+		for _, c := range snap.ToolsetChoices {
+			values = append(values, acp.ConfigOptionValue{Value: c, Name: c})
+		}
+		opt := acp.ConfigOption{ID: "toolset", Name: "Toolset", Category: "_toolset",
+			Type: "select", CurrentValue: snap.Toolset, Options: values}
+		if at < 0 {
+			// Before the permission mode, where the manager puts it.
+			at = len(opts)
+			for i, o := range opts {
+				if o.ID == "permission_mode" {
+					at = i
+					break
+				}
+			}
+		}
+		opts = append(opts[:at], append([]acp.ConfigOption{opt}, opts[at:]...)...)
+	}
+	a.configOpts = opts
 }
 
 // openPermissionSelector is the /permissions picker: when tools ask for
@@ -325,8 +586,7 @@ func (a *App) switchTheme(name string) {
 	}
 	a.refreshFooterModel()
 	a.foot.SetSession("", a.modeID)
-	a.editor = tui.NewEditor(a.term, tui.EditorTheme{BorderColor: a.theme.FgFn(roleBorderMuted)}, 0)
-	a.editor.OnChange = a.onEditorChange
+	a.editor = a.newDraftEditor()
 	a.editor.SetAutocomplete(a.newCompletion(), selectListTheme(a.theme), tui.SelectListLayout{MinPrimaryColumnWidth: 12, MaxPrimaryColumnWidth: 40}, a.screen.RequestRender)
 
 	root := a.screen.Root
@@ -380,6 +640,7 @@ func (a *App) showHotkeys() {
 		"shift+tab cycle reasoning · /reasoning [level] · /think · /nothink · ctrl+t thinking · ctrl+o expand",
 		"/agent /plan /ask mode · /permissions ask|accept_edits|bypass · add --once or --count=N for a few turns",
 		"up/down prompt history · / commands · @ file mention",
+		"ctrl+v or alt+v paste a picture: with a display it opens for markup first, Done attaches it",
 		"!!<command> run it here, hidden from the agent",
 		"/usage provider quota, resets and wallet",
 		"/tasks background tasks: enter output · s stop · r refresh · escape back",
@@ -445,7 +706,7 @@ func (a *App) resumeInto(id string) {
 
 func (a *App) startResumeWorker(old, id string) {
 	a.resetTranscript()
-	a.sessionID = id
+	a.switchSession(id)
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()

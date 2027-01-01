@@ -67,3 +67,19 @@ func TestOnboardingModelSelectionOverrideReachesAgent(t *testing.T) {
 		t.Errorf("API model = %q, want gpt-oss-120b", rm.Model)
 	}
 }
+
+func TestPromptModelUsesArmedThenExplicitSelection(t *testing.T) {
+	armed := []TurnOverride{{Setting: SettingModel, TurnsLeft: 1, Value: "p/armed"}}
+	for text, want := range map[string]string{
+		"describe":                           "p/armed",
+		"/model p/new describe":              "p/new",
+		"/model --once p/temporary describe": "p/temporary",
+	} {
+		if got := PromptModelID("p/current", armed, text); got != want {
+			t.Errorf("%q: model %q, want %q", text, got, want)
+		}
+	}
+	if got := PromptModelID("p/current", []TurnOverride{{Setting: SettingModel, Active: true, Value: "p/active"}}, "describe"); got != "p/current" {
+		t.Errorf("spent override still previewed: %q", got)
+	}
+}

@@ -10,6 +10,14 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/textenc"
 )
 
+// Request limits shared by attachment preparation and history projection.
+// The single-picture limit counts base64 payload, the total includes URLs.
+const (
+	MaxRequestPictures     = 20
+	MaxRequestPictureBytes = 20 << 20
+	MaxPicturePayloadBytes = 5 << 20
+)
+
 // pictureTypes are the picture types the Anthropic Messages API and the
 // OpenAI Responses API take as an image.
 var pictureTypes = map[string]bool{

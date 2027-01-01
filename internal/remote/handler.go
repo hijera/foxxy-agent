@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/config"
+	"github.com/hijera/foxxycode-agent/internal/llm"
 	"github.com/hijera/foxxycode-agent/internal/session"
 	"github.com/hijera/foxxycode-agent/internal/version"
 )
@@ -47,13 +49,18 @@ type Handler struct {
 	preferred string
 	// nextOrigin is the origin the next HandleSessionNew asks the server to
 	// record on a session it creates (SetNextSessionOrigin).
-	nextOrigin  string
-	models      []remoteModel
-	profiles    []string
-	defModel    string
-	controlCtx  context.Context
-	controlStop context.CancelFunc
-	activitySeq uint64
+	nextOrigin      string
+	models          []remoteModel
+	catalogRevision uint64
+	catalogStale    bool
+	toolsetsStale   bool
+	profiles        []string
+	defModel        string
+	controlCtx      context.Context
+	controlStop     context.CancelFunc
+	activitySeq     uint64
+	// serverToolsets are the presets GET /foxxycode/info named with the catalog.
+	serverToolsets []string
 
 	// serverPermission is the server's default for new sessions as the last
 	// settings snapshot named it: what a session the server has not pinned
@@ -81,20 +88,29 @@ type Handler struct {
 }
 
 type sessionState struct {
+	// PATCHes for an uncreated session have no server version. Order
+	// their fallback writes independently for each settings field.
+	writeSeq      uint64
+	lastWrite     [len(settingNames)]uint64
+	lastConfirmed [len(settingNames)]bool
 	// createOrigin is the origin the server is asked to record when the first
 	// prompt creates this session (X-FoxxyCode-Session-Origin); empty for a
 	// session that exists on the server already.
-	createOrigin string
-	mode         string
-	modelID      string
-	reasoning    string
+	createOrigin   string
+	mode           string
+	pendingProfile *string // unsent ACP session/set_mode selection
+	modelID        string
+	reasoning      string
 	// permissionMode mirrors the server session's permission mode, and
 	// settingsVersion the last settings snapshot adopted (settings.go).
-	permissionMode  string
-	settingsVersion uint64
-	// pendingSettings are changes held for a session the server has not
-	// created yet; they ride in at the start of its first prompt.
-	pendingSettings  []session.SettingsChange
+	permissionMode   string
+	settingsVersion  uint64
+	awaitingSettings bool
+	settingsRevision uint64 // fences reads on reconnect against newer snapshots
+	hasSettings      bool
+	// Only explicit choices the server could not yet save go on the wire.
+	// A snapshot includes defaults, which must not disarm --once.
+	pendingPromptSettings
 	pendingReplay    []messageRow
 	turn             *remoteTurn
 	activityRevision uint64
@@ -109,6 +125,10 @@ type sessionState struct {
 	// thinking off, which the model list does not name.
 	reasoningChoices []string
 	choicesModel     string
+	// toolset and toolsetChoices mirror the last snapshot's; no choices
+	// means the server has no preset.
+	toolset        string
+	toolsetChoices []string
 	// overrides are what the last snapshot said the session changed for its
 	// running and next turns.
 	overrides []acp.TurnOverride
@@ -122,6 +142,7 @@ type sessionState struct {
 // remoteTurn is the identity of one locally admitted request, not the server's
 // activity: a browser-owned turn has no local request or cancellation hook.
 type remoteTurn struct {
+	defaults  pendingPromptSettings // held choices while the first POST is in flight
 	cancel    context.CancelFunc
 	cancelled bool
 	sender    acp.UpdateSender
@@ -133,6 +154,7 @@ type remoteModel struct {
 	Multimodal       bool
 	ReasoningLevels  []string
 	ReasoningDefault string
+	Toolset          string
 }
 
 // NewHandler validates options and returns a disconnected handler; the first
@@ -251,7 +273,7 @@ func (h *Handler) HandleInitialize(_ context.Context, params acp.InitializeParam
 // (console --session-id / -c) that already exists remotely is reopened: its
 // transcript replays once the surface signals readiness.
 func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewParams) (*acp.SessionNewResult, error) {
-	if err := h.ensureModels(ctx); err != nil {
+	if err := h.refreshModels(ctx); err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
@@ -284,20 +306,7 @@ func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		case err != nil:
 			return nil, fmt.Errorf("session/new: reopen %s: %w", id, err)
 		case err == nil:
-			h.mu.Lock()
-			st.pendingReplay = msgs.Messages
-			st.historyRev, st.historyLoaded = msgs.MessagesRev, true
-			if msgs.SelectedModelID != "" {
-				st.modelID = msgs.SelectedModelID
-			}
-			st.reasoning = msgs.SelectedReasoning
-			if msgs.Mode != "" {
-				st.mode = msgs.Mode
-			}
-			h.mu.Unlock()
-			if msgs.Goal != nil {
-				h.mirrorGoal(id, msgs.Goal.Goal, msgs.Goal.Version)
-			}
+			h.adoptHistory(id, st, msgs, true)
 		}
 	}
 
@@ -321,7 +330,7 @@ func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 
 // HandleSessionLoad replays a remote session transcript to the sender.
 func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadParams) (*acp.SessionLoadResult, error) {
-	if err := h.ensureModels(ctx); err != nil {
+	if err := h.refreshModels(ctx); err != nil {
 		return nil, err
 	}
 	id := strings.TrimSpace(params.SessionID)
@@ -330,7 +339,24 @@ func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 		return nil, fmt.Errorf("session/load: %w", err)
 	}
 	st := h.session(id)
+	h.adoptHistory(id, st, msgs, false)
+	h.replayMessages(id, msgs.Messages)
+	// A background subagent of this session may have asked before the console
+	// opened it; the server announced that prompt then, and it is shown now.
+	h.offerDetachedPromptsFor(id)
+	return &acp.SessionLoadResult{
+		Modes:         h.modeState(st),
+		ConfigOptions: h.configOptions(st),
+	}, nil
+}
+
+// Opening a preferred id and explicitly loading a session adopt the same
+// settings. Only the time of replay differs.
+func (h *Handler) adoptHistory(id string, st *sessionState, msgs *messagesResponse, deferReplay bool) {
 	h.mu.Lock()
+	if deferReplay {
+		st.pendingReplay = msgs.Messages
+	}
 	// The snapshot is the session's own settings, the permission mode among
 	// them: what the console shows on entering the session. The top-level
 	// selectedReasoning names what a running turn holds, so it stands in
@@ -340,27 +366,16 @@ func (h *Handler) HandleSessionLoad(ctx context.Context, params acp.SessionLoadP
 			st.modelID = msgs.SelectedModelID
 		}
 		st.reasoning = msgs.SelectedReasoning
-		if msgs.Mode != "" {
+		if msgs.Mode != "" && st.pendingProfile == nil {
 			st.mode = msgs.Mode
 		}
 	}
 	st.historyRev, st.historyLoaded = msgs.MessagesRev, true
 	h.mu.Unlock()
-	if msgs.Settings != nil {
-		h.mirrorSettings(id, *msgs.Settings)
-	}
 	// The goal is the session's too: the footer shows it on entering.
 	if msgs.Goal != nil {
 		h.mirrorGoal(id, msgs.Goal.Goal, msgs.Goal.Version)
 	}
-	h.replayMessages(id, msgs.Messages)
-	// A background subagent of this session may have asked before the console
-	// opened it; the server announced that prompt then, and it is shown now.
-	h.offerDetachedPromptsFor(id)
-	return &acp.SessionLoadResult{
-		Modes:         h.modeState(st),
-		ConfigOptions: h.configOptions(st),
-	}, nil
 }
 
 // HandleSessionList lists the remote server's sessions (newest first). The
@@ -473,7 +488,11 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 	}
 	st := h.session(params.SessionID)
 	h.mu.Lock()
+	st.writeSeq++
+	st.recordWrite(st.writeSeq, session.SettingsChange{Mode: &params.ModeID}, 0)
 	st.mode = params.ModeID
+	st.pendingProfile = &params.ModeID
+	st.supersedePending(session.SettingsChange{Mode: &params.ModeID})
 	h.mu.Unlock()
 	if sender := h.currentSender(); sender != nil {
 		_ = sender.SendSessionUpdate(params.SessionID, acp.ModeUpdate{
@@ -493,6 +512,15 @@ func (h *Handler) HandleSessionSetMode(_ context.Context, params acp.SessionSetM
 // browser's.
 func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.SessionSetConfigOptionParams) (*acp.SessionSetConfigOptionResult, error) {
 	st := h.session(params.SessionID)
+	var ch session.SettingsChange
+	var key string
+	var seq uint64
+	if params.ConfigID == "model" || params.ConfigID == "reasoning" {
+		h.mu.Lock()
+		st.writeSeq++
+		seq = st.writeSeq
+		h.mu.Unlock()
+	}
 	switch params.ConfigID {
 	case "mode":
 		if err := h.HandleSessionSetMode(ctx, acp.SessionSetModeParams{SessionID: params.SessionID, ModeID: params.Value}); err != nil {
@@ -515,21 +543,8 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 		if !known {
 			return nil, fmt.Errorf("unknown model value: %q", params.Value)
 		}
-		h.mu.Lock()
-		st.modelID = params.Value
-		h.mu.Unlock()
-		// Persist for the remote UI too; a session that has not run yet does
-		// not exist server-side, so a 404 here is expected and harmless.
-		if err := h.patchSelectedModel(ctx, params.SessionID, params.Value); err != nil {
-			h.log.Debug("remote selected model patch", "error", err)
-		}
-		if sender := h.currentSender(); sender != nil {
-			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
-				SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
-				ConfigOptions: h.configOptions(st),
-			})
-		}
-		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		ch.Model = &params.Value
+		key = "selectedModelId"
 	case "reasoning":
 		if err := h.ensureModels(ctx); err != nil {
 			return nil, err
@@ -568,19 +583,9 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 				return nil, fmt.Errorf("unknown reasoning value: %q", value)
 			}
 		}
-		if err := h.patchSelectedReasoning(ctx, params.SessionID, value); err != nil && !isNotFound(err) {
-			return nil, err
-		}
-		h.mu.Lock()
-		st.reasoning = value
-		h.mu.Unlock()
-		if sender := h.currentSender(); sender != nil {
-			_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
-				SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
-				ConfigOptions: h.configOptions(st),
-			})
-		}
-		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+		params.Value = value
+		ch.Reasoning = &value
+		key = "selectedReasoning"
 	case "permission_mode":
 		// The server's own setter decides, as it does for its browser.
 		value := params.Value
@@ -588,9 +593,49 @@ func (h *Handler) HandleSessionSetConfigOption(ctx context.Context, params acp.S
 			return nil, err
 		}
 		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+	case "toolset":
+		value := params.Value
+		if _, err := h.ApplySessionSettings(ctx, params.SessionID, session.SettingsChange{Toolset: &value, Source: "remote"}); err != nil {
+			return nil, err
+		}
+		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
 	default:
 		return nil, fmt.Errorf("unknown config option: %q", params.ConfigID)
 	}
+
+	snap, _, err := h.patchSettings(ctx, params.SessionID, map[string]any{key: params.Value}, nil)
+	if err != nil && !isNotFound(err) {
+		return nil, err
+	}
+	h.mu.Lock()
+	superseded := st.recordWrite(seq, ch, snap.Version)
+	if superseded[params.ConfigID] || (snap.Version != 0 && snap.Version < st.settingsVersion) {
+		h.mu.Unlock()
+		return &acp.SessionSetConfigOptionResult{ConfigOptions: h.configOptions(st)}, nil
+	}
+	st.supersedePending(ch)
+	if snap.Version != 0 {
+		st.keepNewerSettings(&snap, superseded)
+		h.mirrorSettingsLocked(st, snap)
+	} else {
+		st.applyWithoutSnapshot(ch, isNotFound(err))
+		if isNotFound(err) {
+			if ch.Model != nil {
+				st.pendingModel = params.Value
+			} else {
+				st.pendingReasoning = params.Value
+			}
+		}
+	}
+	h.mu.Unlock()
+	options := h.configOptions(st)
+	if sender := h.currentSender(); sender != nil {
+		_ = sender.SendSessionUpdate(params.SessionID, acp.ConfigOptionUpdate{
+			SessionUpdate: acp.UpdateTypeConfigOptionUpdate,
+			ConfigOptions: options,
+		})
+	}
+	return &acp.SessionSetConfigOptionResult{ConfigOptions: options}, nil
 }
 
 // HandleSessionCancel asks the server to stop, then signals only the matching
@@ -768,32 +813,66 @@ func (h *Handler) modeState(st *sessionState) *acp.ModeState {
 // pinned yet as the mode the server is configured with; before any snapshot
 // the answer is the server's alone.
 func (h *Handler) configOptions(st *sessionState) []acp.ConfigOption {
-	out := h.modelConfigOptions(st)
 	h.mu.Lock()
-	permission := st.permissionMode
+	snap := h.localSettingsLocked("", st)
+	choices, choicesModel := st.reasoningChoices, st.choicesModel
+	models := h.models
+	permission := snap.PermissionMode
 	if permission == "" {
 		permission = h.serverPermission
 	}
+	toolset, toolsetChoices := snap.Toolset, snap.ToolsetChoices
 	h.mu.Unlock()
+	out := h.modelConfigOptions(snap, models, choices, choicesModel)
+	if len(toolsetChoices) > 0 {
+		opts := make([]acp.ConfigOptionValue, 0, len(toolsetChoices))
+		for _, c := range toolsetChoices {
+			opts = append(opts, acp.ConfigOptionValue{Value: c, Name: c})
+		}
+		out = append(out, acp.ConfigOption{ID: "toolset", Name: "Toolset", Category: "_toolset",
+			Type: "select", CurrentValue: toolset, Options: opts})
+	}
 	if permission != "" {
 		out = append(out, session.PermissionModeOption(permission))
 	}
 	return out
 }
 
+// toolsetLocked is the toolset a session runs with and what it can pick: its
+// last snapshot's, else, for a session the server has not created yet, the
+// presets the server named and default, showing the pick held for it or the
+// toolset of its model. No choices while the server names no preset. h.mu is
+// held.
+func (h *Handler) toolsetLocked(st *sessionState) (string, []string) {
+	if st.hasSettings {
+		return st.toolset, append([]string(nil), st.toolsetChoices...)
+	}
+	if len(h.serverToolsets) == 0 {
+		return "", nil
+	}
+	choices := append(append([]string(nil), h.serverToolsets...), config.ToolsetDefault)
+	value := st.toolset
+	if value == "" {
+		model := st.modelID
+		if model == "" {
+			model = h.defModel
+		}
+		for _, m := range h.models {
+			if m.ID == model {
+				value = m.Toolset
+			}
+		}
+	}
+	if value == "" {
+		value = config.ToolsetDefault
+	}
+	return value, choices
+}
+
 // modelConfigOptions is the mode, the model and the reasoning option of a
 // session over the remote model catalog.
-func (h *Handler) modelConfigOptions(st *sessionState) []acp.ConfigOption {
-	h.mu.Lock()
-	mode := st.mode
-	current := st.modelID
-	reasoning := st.reasoning
-	choices, choicesModel := st.reasoningChoices, st.choicesModel
-	models := h.models
-	if current == "" {
-		current = h.defModel
-	}
-	h.mu.Unlock()
+func (h *Handler) modelConfigOptions(snap acp.SessionSettings, models []remoteModel, choices []string, choicesModel string) []acp.ConfigOption {
+	mode, current, reasoning := snap.Mode, snap.Model, snap.Reasoning
 	if mode == "" {
 		mode = "agent"
 	}
@@ -883,7 +962,13 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow) {
 				_ = sender.SendSessionUpdate(sessionID, session.GoalTurnUpdate(row.GoalTurn))
 				continue
 			}
-			if text := strings.TrimSpace(row.Content); text != "" {
+			text := row.Content
+			if row.CompactionSummary {
+				// Replayed from the preamble on when the row was written inside
+				// a turn: its request is already shown at its own place.
+				text = session.SummaryReplayText(llm.Message{Content: text, CompactionPromptBytes: row.CompactionPromptBytes})
+			}
+			if text = strings.TrimSpace(text); text != "" {
 				_ = sender.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
 					SessionUpdate: acp.UpdateTypeUserMessageChunk,
 					Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: text},

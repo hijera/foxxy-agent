@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 // SettingsChange is one change of a session's settings, whichever surface
 // asked for it. A nil field is left alone.
 type SettingsChange struct {
+	// An empty session selection returns to the configured default.
 	Model *string
 	// Reasoning is a level the model offers, "off" where its provider can
 	// turn thinking off, or "default" (or "") for the model's default level.
@@ -118,6 +120,7 @@ func (m *Manager) settingsSnapshot(sessionID string, st *State, publish bool) ac
 
 	cfg := m.activeCfg()
 	out := acp.SessionSettings{
+		WrittenDefaults:          st.defaultWrites(),
 		SessionID:                sessionID,
 		Model:                    st.SessionModelID(cfg),
 		Mode:                     st.GetMode(),
@@ -230,8 +233,32 @@ func (m *Manager) ApplySessionSettings(ctx context.Context, sessionID string, ch
 	return snap, err
 }
 
-// applySessionSettings is ApplySessionSettings returning the notice too.
+// ErrInvalidPictureSettings identifies a settings refusal before either
+// the uploaded files or the command was accepted. The client can retry.
+var ErrInvalidPictureSettings = errors.New("invalid attachment prompt settings")
+
+// ErrSettingsChanged means a prompt was prepared against superseded settings.
+var ErrSettingsChanged = errors.New("session settings changed during prompt preparation")
+
+// ApplySessionSettingsIfCurrent commits metadata only if the settings used
+// to validate this prompt still hold. Even an empty change checks the revision.
+func (m *Manager) ApplySessionSettingsIfCurrent(sessionID string, ch SettingsChange, revision uint64) error {
+	_, err := m.CommitPromptSettings(sessionID, ch, revision)
+	return err
+}
+
+// CommitPromptSettings returns the revision immediately after writing metadata,
+// before a subscriber can change the destination of an in-flight upload.
+func (m *Manager) CommitPromptSettings(sessionID string, ch SettingsChange, revision uint64) (uint64, error) {
+	_, _, err := m.commitSessionSettings(sessionID, ch, &revision)
+	return revision, err
+}
+
 func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
+	return m.commitSessionSettings(sessionID, ch, nil)
+}
+
+func (m *Manager) commitSessionSettings(sessionID string, ch SettingsChange, revision *uint64) (acp.SessionSettings, string, error) {
 	st := m.getSession(strings.TrimSpace(sessionID))
 	if st == nil {
 		return acp.SessionSettings{}, "", fmt.Errorf("session not found: %s", sessionID)
@@ -241,21 +268,54 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 	if err := readOnlyRefusal(st, sessionID); err != nil {
 		return acp.SessionSettings{}, "", err
 	}
+	// Serialize only the check and write. Uploads and observer callbacks
+	// must not block other writers.
+	st.settingsWriteMu.Lock()
+	if revision != nil && *revision != st.SettingsRevision() {
+		st.settingsWriteMu.Unlock()
+		return acp.SessionSettings{}, "", ErrSettingsChanged
+	}
 	if ch.Empty() {
+		st.settingsWriteMu.Unlock()
+		if revision != nil {
+			return acp.SessionSettings{}, "", nil
+		}
 		return m.settingsSnapshot(sessionID, st, false), "", nil
 	}
 	values, err := m.validateSettingsChange(st, ch)
 	if err != nil {
+		st.settingsWriteMu.Unlock()
 		return acp.SessionSettings{}, "", err
 	}
-	notice := m.writeSettings(sessionID, st, ch, values)
+	notice, modeChanged := m.writeSettings(st, ch, values)
+	if revision != nil {
+		*revision = st.SettingsRevision()
+	}
+	st.settingsWriteMu.Unlock()
+	return m.publishSettingsChange(sessionID, st, ch, notice, modeChanged), notice, nil
+}
+
+// Publish outside queue admission. An observer can itself enqueue a
+// message or stop the running turn.
+func (m *Manager) publishSettingsChange(sessionID string, st *State, ch SettingsChange, notice string, modeChanged bool) acp.SessionSettings {
+	if ch.Turns == 0 {
+		if sender := m.currentSender(); modeChanged && sender != nil {
+			if err := sender.SendSessionUpdate(sessionID, acp.ModeUpdate{
+				SessionUpdate: acp.UpdateTypeCurrentModeUpdate,
+				CurrentModeID: st.GetMode(),
+			}); err != nil {
+				m.log.Warn("failed to send mode update", "error", err)
+			}
+		}
+		m.sendConfigOptionUpdate(sessionID, st)
+	}
 	m.keepIfLetGo(sessionID, st)
 	source := strings.TrimSpace(ch.Source)
 	if source == "" {
 		source = "unknown"
 	}
 	m.log.Info("session settings changed", "session", sessionID, "source", source, "change", notice)
-	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source), notice, nil
+	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source)
 }
 
 // noteSettingsChange leaves the notice of a change the agent made itself in
@@ -276,29 +336,37 @@ func noteSettingsChange(st *State, ch SettingsChange, notice string) string {
 // and returns them normalised, keyed by setting. The reasoning level is
 // checked against the model the change leaves the session (or the turns) on.
 func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[string]string, error) {
+	return m.validateSettingsForModel(st, ch, "")
+}
+
+func (m *Manager) validateSettingsForModel(st *State, ch SettingsChange, model string) (map[string]string, error) {
 	cfg := m.activeCfg()
 	out := make(map[string]string, 4)
 	if ch.Turns < 0 || ch.Turns > MaxOverrideTurns {
 		return nil, fmt.Errorf("--count must be between 1 and %d", MaxOverrideTurns)
 	}
-	model := ""
 	if ch.Model != nil {
 		v := strings.TrimSpace(*ch.Model)
-		if cfg == nil || len(cfg.Models) == 0 {
+		switch {
+		case v == "" && ch.Turns == 0 && !ch.ByAgent():
+			if cfg != nil {
+				model = ResolveModelID(cfg, "")
+			}
+		case cfg == nil || len(cfg.Models) == 0:
 			return nil, fmt.Errorf("no models configured")
-		}
-		if cfg.FindModelEntry(v) == nil || v == "" {
+		case v == "" || cfg.FindModelEntry(v) == nil:
 			return nil, fmt.Errorf("unknown model %q (configured: %s)", v, strings.Join(configuredModelIDs(cfg), ", "))
+		default:
+			model = v
 		}
 		out[SettingModel] = v
-		model = v
 	}
 	if ch.Reasoning != nil {
 		v := strings.ToLower(strings.TrimSpace(*ch.Reasoning))
 		if v == "" {
 			v = config.ReasoningDefault
 		}
-		if model == "" {
+		if model == "" && ch.Model == nil {
 			if ch.Turns > 0 {
 				model = st.EffectiveModelID(cfg)
 			} else {
@@ -363,14 +431,14 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 
 // writeSettings applies validated values and returns the notice describing
 // the change.
-func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, values map[string]string) string {
+func (m *Manager) writeSettings(st *State, ch SettingsChange, values map[string]string) (string, bool) {
 	cfg := m.activeCfg()
 	names := sortedSettings(values)
 	if ch.Turns > 0 {
 		for _, name := range names {
 			st.ArmTurnOverride(name, values[name], ch.Turns)
 		}
-		return settingsNotice(values, names, turnsScope(ch.Turns))
+		return settingsNotice(values, names, turnsScope(ch.Turns)), false
 	}
 	modeChanged := false
 	for _, name := range names {
@@ -382,7 +450,7 @@ func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, 
 			// in the snapshot for everyone to see, instead of lingering unused.
 			if _, named := values[SettingReasoning]; !named && cfg != nil {
 				sel := strings.TrimSpace(st.GetSelectedReasoning())
-				if sel != "" && !containsLevel(cfg.ReasoningChoicesFor(cfg.FindModelEntry(v)), sel) {
+				if sel != "" && !containsLevel(cfg.ReasoningChoicesFor(cfg.FindModelEntry(st.SessionModelID(cfg))), sel) {
 					st.SetSelectedReasoning("")
 				}
 			}
@@ -406,16 +474,7 @@ func (m *Manager) writeSettings(sessionID string, st *State, ch SettingsChange, 
 		}
 		st.ClearTurnOverride(name)
 	}
-	if sender := m.currentSender(); modeChanged && sender != nil {
-		if err := sender.SendSessionUpdate(sessionID, acp.ModeUpdate{
-			SessionUpdate: acp.UpdateTypeCurrentModeUpdate,
-			CurrentModeID: values[SettingMode],
-		}); err != nil {
-			m.log.Warn("failed to send mode update", "error", err)
-		}
-	}
-	m.sendConfigOptionUpdate(sessionID, st)
-	return settingsNotice(values, names, "for this session")
+	return settingsNotice(values, names, "for this session"), modeChanged
 }
 
 // turnsScope names a number of turns the way a notice says it.
@@ -552,13 +611,59 @@ type TakenSettings struct {
 // Only the first text block is read: it is what the operator typed. The
 // attachments a mention resolved and the bodies of skills come later, so a
 // file or a page that starts with /model switches nothing.
-func (m *Manager) TakeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
-	return m.takeSettingsCommands(ctx, sessionID, prompt, source, false)
+func (m *Manager) TakeSettingsCommands(_ context.Context, sessionID string, prompt []acp.ContentBlock, source string) (TakenSettings, error) {
+	return m.takeSettingsCommands(sessionID, prompt, source, false, nil)
 }
 
 // takeSettingsCommands is TakeSettingsCommands; sessionOnly marks every change
 // it takes SettingsChange.SessionOnly.
-func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool) (TakenSettings, error) {
+func (m *Manager) takeSettingsCommands(sessionID string, prompt []acp.ContentBlock, source string, sessionOnly bool, revision *uint64) (TakenSettings, error) {
+	out, change, err := splitPromptSettings(prompt, source, sessionOnly, false)
+	if err != nil || len(out.Names) == 0 {
+		return out, err
+	}
+	st := m.getSession(strings.TrimSpace(sessionID))
+	if st == nil {
+		return out, fmt.Errorf("session not found: %s", sessionID)
+	}
+	if err := readOnlyRefusal(st, sessionID); err != nil {
+		return out, err
+	}
+	// Validate every part before applying any, so a typo in the second
+	// command does not leave the first one half done.
+	for _, ch := range out.TurnChanges {
+		if _, err := m.validateSettingsChange(st, ch); err != nil {
+			return out, err
+		}
+	}
+	var notices []string
+	apply := func(ch SettingsChange) error {
+		_, notice, err := m.commitSessionSettings(sessionID, ch, revision)
+		if err == nil {
+			notices = append(notices, notice)
+		}
+		return err
+	}
+	if !change.Empty() {
+		if err := apply(change); err != nil {
+			return out, err
+		}
+	}
+	if out.Handled {
+		for _, ch := range out.TurnChanges {
+			if err := apply(ch); err != nil {
+				return out, err
+			}
+		}
+		out.TurnChanges = nil
+	}
+	out.Notice = strings.Join(notices, "; ")
+	return out, nil
+}
+
+// Separate parsing from mutation so prompts with files can validate all
+// settings and the destination together, after upload and before admission.
+func splitPromptSettings(prompt []acp.ContentBlock, source string, sessionOnly, hasAttachments bool) (TakenSettings, SettingsChange, error) {
 	out := TakenSettings{Prompt: prompt}
 	idx := -1
 	for i, b := range prompt {
@@ -568,43 +673,26 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		}
 	}
 	if idx < 0 {
-		return out, nil
+		return out, SettingsChange{}, nil
 	}
 	line, err := ParseSettingsCommands(prompt[idx].Text)
 	if err != nil {
-		return out, err
+		return out, SettingsChange{}, err
 	}
 	if line.Empty() {
-		return out, nil
-	}
-	st := m.getSession(strings.TrimSpace(sessionID))
-	if st == nil {
-		return out, fmt.Errorf("session not found: %s", sessionID)
-	}
-	if err := readOnlyRefusal(st, sessionID); err != nil {
-		return out, err
+		return out, SettingsChange{}, nil
 	}
 	out.Names = line.Names
-	// Validate every part before applying any, so a typo in the second
-	// command does not leave the first one half done.
+	change := line.Session
+	change.Source = source
+	change.SessionOnly = change.SessionOnly || sessionOnly
 	for _, ch := range line.Turns {
-		if _, err := m.validateSettingsChange(st, ch); err != nil {
-			return out, err
-		}
-	}
-	var notices []string
-	if !line.Session.Empty() {
-		ch := line.Session
 		ch.Source = source
 		ch.SessionOnly = ch.SessionOnly || sessionOnly
-		_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
-		if err != nil {
-			return out, err
-		}
-		notices = append(notices, notice)
+		out.TurnChanges = append(out.TurnChanges, ch)
 	}
 	rest := strings.TrimSpace(line.Rest)
-	others := false
+	others := hasAttachments
 	for i, b := range prompt {
 		if i != idx && (b.Type != acp.ContentTypeText || strings.TrimSpace(b.Text) != "") {
 			others = true
@@ -612,24 +700,9 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		}
 	}
 	if rest == "" && !others {
-		for _, ch := range line.Turns {
-			ch.Source = source
-			ch.SessionOnly = ch.SessionOnly || sessionOnly
-			_, notice, err := m.applySessionSettings(ctx, sessionID, ch)
-			if err != nil {
-				return out, err
-			}
-			notices = append(notices, notice)
-		}
 		out.Handled = true
 		out.Prompt = nil
-		out.Notice = strings.Join(notices, "; ")
-		return out, nil
-	}
-	for _, ch := range line.Turns {
-		ch.Source = source
-		ch.SessionOnly = ch.SessionOnly || sessionOnly
-		out.TurnChanges = append(out.TurnChanges, ch)
+		return out, change, nil
 	}
 	rewritten := make([]acp.ContentBlock, 0, len(prompt))
 	for i, b := range prompt {
@@ -642,8 +715,90 @@ func (m *Manager) takeSettingsCommands(ctx context.Context, sessionID string, pr
 		rewritten = append(rewritten, b)
 	}
 	out.Prompt = rewritten
-	out.Notice = strings.Join(notices, "; ")
-	return out, nil
+	return out, change, nil
+}
+
+// A prompt can still be refused while connecting MCP or reading a plan.
+// Keep its validated choices private until the files themselves are accepted.
+type pictureSettings struct {
+	cfg                      *config.Config
+	revision                 uint64
+	model, sessionMode, mode string
+	updates                  []pictureUpdate
+}
+
+type pictureUpdate struct {
+	change      SettingsChange
+	values      map[string]string
+	notice      string
+	modeChanged bool
+}
+
+func (m *Manager) admitPictureSettings(id string, st *State, changes []SettingsChange, opts *PromptRunOpts, upload *AssetUpload) (bool, error) {
+	st.settingsWriteMu.Lock()
+	if opts != nil && opts.SettingsRevision != nil && *opts.SettingsRevision != st.SettingsRevision() {
+		st.settingsWriteMu.Unlock()
+		return false, ErrSettingsChanged
+	}
+	cfg := m.activeCfg()
+	overrides := st.TurnOverrides()
+	model := PromptModelID(st.SessionModelID(cfg), overrides, "")
+	// A temporary reasoning choice follows the final turn model even
+	// when its command precedes the model command in the same prompt.
+	for _, ch := range changes {
+		if ch.Model != nil {
+			model = ResolveModelID(cfg, *ch.Model)
+		}
+	}
+	// A persistent /reasoning following a metadata model selection
+	// validates against that selection, not the old session model.
+	sessionModel := st.SessionModelID(cfg)
+	mode := st.GetMode()
+	pending := &pictureSettings{cfg: cfg, revision: st.SettingsRevision(), model: model, sessionMode: mode, mode: mode}
+	for _, o := range overrides {
+		if o.Setting == SettingMode && o.TurnsLeft > 0 {
+			pending.mode = o.Value
+		}
+	}
+	for _, ch := range changes {
+		target := sessionModel
+		if ch.Turns > 0 {
+			target = model
+		}
+		values, err := m.validateSettingsForModel(st, ch, target)
+		if err != nil {
+			st.settingsWriteMu.Unlock()
+			return false, fmt.Errorf("%w: %w", ErrInvalidPictureSettings, err)
+		}
+		if ch.Turns == 0 && ch.Model != nil {
+			sessionModel = ResolveModelID(cfg, values[SettingModel])
+		}
+		if mode, ok := values[SettingMode]; ok {
+			pending.mode = mode
+			if ch.Turns == 0 {
+				pending.sessionMode = mode
+			}
+		}
+		pending.updates = append(pending.updates, pictureUpdate{change: ch, values: values})
+	}
+	if opts != nil && opts.RequirePictures && !cfg.ModelMultimodal(model) {
+		st.settingsWriteMu.Unlock()
+		return false, &FileModelError{Model: model}
+	}
+	if len(changes) > 0 {
+		upload.settings = pending
+		st.settingsWriteMu.Unlock()
+		// Publish the final snapshot when the accepted turn ends.
+		return true, nil
+	}
+	upload.route = st.preparePictureTurn(model)
+	upload.route.cfg = cfg
+	st.settingsWriteMu.Unlock()
+	active := len(st.TurnOverrides()) > 0
+	if active {
+		m.PublishSessionSettings(id, st, "", "turn")
+	}
+	return active, nil
 }
 
 // beginOperatorTurnSettings consumes the armed overrides for the turn that
@@ -719,4 +874,28 @@ func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch Sett
 	}
 	m.log.Info("turn settings changed", "session", sessionID, "source", source, "change", notice)
 	return m.PublishSessionSettings(sessionID, st, noteSettingsChange(st, ch, notice), source), nil
+}
+
+// PromptModelID previews an operator turn without consuming an override.
+// A session-wide selection clears the armed value. An explicit turn
+// selection then takes precedence, just as on admission.
+func PromptModelID(current string, overrides []acp.TurnOverride, text string) string {
+	for _, o := range overrides {
+		if o.Setting == SettingModel && o.TurnsLeft > 0 {
+			current = o.Value
+		}
+	}
+	line, err := ParseSettingsCommands(text)
+	if err != nil || line.Empty() {
+		return current
+	}
+	if line.Session.Model != nil {
+		current = *line.Session.Model
+	}
+	for _, ch := range line.Turns {
+		if ch.Model != nil {
+			current = *ch.Model
+		}
+	}
+	return strings.TrimSpace(current)
 }

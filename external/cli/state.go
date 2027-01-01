@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
 // consoleState is the console's own remembered choices. It lives in a small
@@ -89,14 +91,41 @@ func pickInitialModel(stored string, offered []string) string {
 	return ""
 }
 
+// promptModelPick runs on the UI loop and returns a callback for the same
+// loop once the turn or queue accepts the prompt. A slow answer cannot
+// replace a newer accepted pick, including one made through the menu.
+func (a *App) promptModelPick(text string) func() {
+	if !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return nil
+	}
+	line, err := session.ParseSettingsCommands(text)
+	if err != nil || line.Session.Model == nil || !slices.Contains(a.modelIDs(), *line.Session.Model) {
+		return nil
+	}
+	id := *line.Session.Model
+	a.modelPickSeq++
+	seq := a.modelPickSeq
+	return func() {
+		if seq > a.rememberedModelSeq {
+			a.saveModelPick(id, seq)
+		}
+	}
+}
+
 // rememberModel records the model the operator picked on this console, so the
 // next new session starts on it. Turn-scoped and flag-scoped choices never
 // reach here: a pick is remembered only when it changes the session's model.
 func (a *App) rememberModel(id string) {
+	a.modelPickSeq++
+	a.saveModelPick(id, a.modelPickSeq)
+}
+
+func (a *App) saveModelPick(id string, seq uint64) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return
 	}
+	a.rememberedModelSeq = seq
 	home := a.config().Paths.Home
 	st := loadConsoleState(home)
 	if st.LastModel == id {

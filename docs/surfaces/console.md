@@ -258,7 +258,48 @@ it; a second one ends the process the default way instead of being swallowed.
 
 ## Commands and keys
 
-Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
+Use `Ctrl+V` (`Alt+V` if the terminal handles the shortcut) to paste a picture.
+On an X display, choose `Done` to attach the marked-up picture or `Cancel` to
+discard it. If the window cannot open, the console warns you and attaches
+the original. If the editor fails after opening, it attaches nothing.
+
+![An arrow, ellipse and label in the console markup window](../assets/console/console-markup-window-dark-1280.png)
+*Annotating a chart before sending it to the chat.*
+
+Delete the `[image #N]` marker to remove the picture, including after
+`/queue drop`. A message from another console can get new marker numbers.
+The transcript uses `[image N]` without the hash sign. Copying that text
+cannot attach a local picture. Switching sessions cancels an unfinished paste
+and clears files taken back into the old draft. If the current model refuses
+pictures, both Enter and Tab leave the message in the editor.
+
+One model request can carry up to 20 pictures and 20 MiB in total, with
+at most 5 MiB of base64 per picture. When necessary the model receives
+a smaller copy. The session keeps the original. If the pictures cannot fit,
+the console returns the text and files to the editor. The queue delivers
+steer messages in order over more than one step when needed.
+
+A clipboard file can be up to 50 MiB. The console keeps up to 32 pictures
+and 96 MiB of encoded data, including files in the draft and messages waiting
+for a queue mode or confirmation of delivery. If a message would exceed either limit, `/queue drop` leaves
+it in the queue. Send or clear the draft first. If a server returns more data
+than it announced, the console holds that reply separately until the input
+is free. Send the current draft or clear the input. If you switch sessions
+while waiting for the reply, the console returns the message when you reopen
+the original session. If the server cannot save the initial attachments,
+the console restores the text and files so you can retry.
+With `--remote`, each request to
+queue a message is limited to 16 MiB including text, JSON fields and base64
+files. If the server cannot confirm support for `require_inline_files`, the
+console keeps the draft. Update the server or remove the files before retrying.
+
+With tool presets configured, use `/toolset` to choose one. Use
+`/toolset default` to offer all the tools of the current mode. If the
+server refuses your first message, the retry uses your latest choice. After
+a connection failure, the console checks the saved settings before retrying.
+It never automatically repeats a temporary override that may have run.
+
+Slash commands: the settings commands `/model`, `/toolset`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/agent`, `/plan`, `/ask`, `/debug` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only
 ([Session settings](../features/session-settings.md)); client-side `/resume`,
@@ -278,6 +319,8 @@ console's very first use - no remembered pick yet - a new session starts on
 the alphabetically first configured model. Reopened and resumed sessions keep
 the model saved in their bundle, `--model` is a per-invocation override that
 does not rewrite the memory, and `foxxycode -p` always follows the configuration.
+When a prompt includes `/model <id>`, the console waits for the turn or queue to
+accept it. A refused prompt leaves the default for the next session unchanged.
 
 ![The console after /permissions bypass and a chained /model --once and /reasoning --count=3: bypass in the footer and the line of turn overrides, no line in the transcript](../assets/session-settings/session-settings-console-footer-dark.png)
 

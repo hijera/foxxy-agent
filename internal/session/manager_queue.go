@@ -60,7 +60,13 @@ func (m *Manager) EnqueueFollowUpWithMode(ctx context.Context, sessionID, text, 
 }
 
 // EnqueueFollowUpWithLocale carries the sending surface's locale to a deferred prompt.
-func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, queued bool, notice string, err error) {
+func (m *Manager) EnqueueFollowUpWithLocale(_ context.Context, sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string) (msg QueuedMessage, queued bool, notice string, err error) {
+	return m.EnqueueFollowUpIfCurrent(sessionID, text, source, mode, parts, lang, nil)
+}
+
+// EnqueueFollowUpIfCurrent checks an optional revision in the same critical
+// section as the settings write. A conflict leaves no row in the queue.
+func (m *Manager) EnqueueFollowUpIfCurrent(sessionID, text, source string, mode QueueMode, parts []acp.ImagePartRef, lang string, revision *uint64) (msg QueuedMessage, queued bool, notice string, err error) {
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, false, "", fmt.Errorf("invalid queue mode %q", mode)
 	}
@@ -77,29 +83,45 @@ func (m *Manager) EnqueueFollowUpWithLocale(ctx context.Context, sessionID, text
 		return QueuedMessage{}, false, "", err
 	}
 	rest := strings.TrimSpace(line.Rest)
-	if rest != "" || len(parts) > 0 {
-		if len(line.Turns) > 0 {
-			return QueuedMessage{}, false, "", ErrTurnScopedFollowUp
-		}
-		// With nothing running the caller sends the whole text as a prompt,
-		// whose path takes the commands itself; applying them here too
-		// would say everything twice.
-		if !st.MessageQueueOpen() {
-			return QueuedMessage{}, false, "", ErrNoActiveTurn
-		}
+	if rest == "" && len(parts) == 0 {
+		taken, err := m.takeSettingsCommands(sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source, false, revision)
+		return QueuedMessage{}, false, taken.Notice, err
 	}
-	taken, err := m.TakeSettingsCommands(ctx, sessionID, []acp.ContentBlock{{Type: acp.ContentTypeText, Text: text}}, source)
+	if len(line.Turns) > 0 {
+		return QueuedMessage{}, false, "", ErrTurnScopedFollowUp
+	}
+	if !st.MessageQueueOpen() {
+		return QueuedMessage{}, false, "", ErrNoActiveTurn
+	}
+	pictures, err := PreparePictures(inlineImageParts(parts))
 	if err != nil {
 		return QueuedMessage{}, false, "", err
 	}
-	// Only the text goes to TakeSettingsCommands, so a text of commands alone
-	// reads as handled even when images came with it. The images are still a
-	// message for the turn: they are queued, with the commands taken off.
-	if taken.Handled && len(parts) == 0 {
-		return QueuedMessage{}, false, taken.Notice, nil
+	if ParseGoalCommand(rest).Kind != GoalCommandNone {
+		mode = QueueModeAfterTurn
 	}
-	msg, _, err = m.enqueueTurnMessage(sessionID, line.Rest, mode, parts, lang)
-	return msg, err == nil, taken.Notice, err
+	// Validate against the same model the write will see. A failed
+	// validation releases the reserved slot without publishing a row.
+	ch := line.Session
+	ch.Source = source
+	var modeChanged bool
+	msg, err = st.enqueuePrepared(rest, mode, parts, lang, pictures, func() error {
+		st.settingsWriteMu.Lock()
+		defer st.settingsWriteMu.Unlock()
+		if revision != nil && st.SettingsRevision() != *revision {
+			return ErrSettingsChanged
+		}
+		values, err := m.validateSettingsChange(st, ch)
+		if err != nil {
+			return err
+		}
+		notice, modeChanged = m.writeSettings(st, ch, values)
+		return nil
+	})
+	if err == nil {
+		m.publishSettingsChange(sessionID, st, ch, notice, modeChanged)
+	}
+	return msg, err == nil, notice, err
 }
 
 // QueuedTurnMessages lists what the session is holding for its running turn.
@@ -125,14 +147,33 @@ func (m *Manager) TakeBackQueuedTurnMessage(sessionID, messageID string) (Queued
 	if err != nil {
 		return QueuedMessage{}, nil, err
 	}
-	taken, ok := st.TakeBackQueuedMessage(messageID)
+	taken, _, err := m.takeBackQueuedTurnMessage(sessionID, st, messageID, 0)
+	return taken, st.QueuedMessages(), err
+}
+
+// TakeBackQueuedTurnMessageAtVersion commits a take-back prepared from an
+// immutable queue snapshot. A stale snapshot leaves the queue untouched.
+func (m *Manager) TakeBackQueuedTurnMessageAtVersion(sessionID, messageID string, expected uint64) (uint64, error) {
+	st, err := m.queueSession(sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if expected == 0 {
+		return 0, ErrQueuedMessageNotFound
+	}
+	_, version, err := m.takeBackQueuedTurnMessage(sessionID, st, messageID, expected)
+	return version, err
+}
+
+func (m *Manager) takeBackQueuedTurnMessage(sessionID string, st *State, messageID string, expected uint64) (QueuedMessage, uint64, error) {
+	taken, version, ok := st.takeBackQueuedMessage(messageID, expected)
 	if !ok {
-		return QueuedMessage{}, st.QueuedMessages(), ErrQueuedMessageNotFound
+		return QueuedMessage{}, 0, ErrQueuedMessageNotFound
 	}
 	if !st.MessageQueueOpen() {
 		m.PublishMessageQueue(sessionID, st)
 	}
-	return taken, st.QueuedMessages(), nil
+	return taken, version, nil
 }
 
 func (m *Manager) SetQueuedTurnMessageMode(sessionID, messageID string, mode QueueMode) ([]QueuedMessage, error) {

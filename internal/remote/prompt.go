@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,14 +21,19 @@ import (
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
+// Only the new prompt can be safely restored after a failed reconciliation.
+// The previous request may already have reached the model.
+var errPromptNotSent = errors.New("prompt not sent")
+
 // responsesRequest is the POST /v1/responses body a remote turn sends.
 type responsesRequest struct {
-	Model       string                         `json:"model"`
-	Input       string                         `json:"input"`
-	Stream      bool                           `json:"stream"`
-	Metadata    map[string]string              `json:"metadata,omitempty"`
-	InlineFiles []inlineFile                   `json:"inline_files,omitempty"`
-	Attachments []session.PromptFileAttachment `json:"attachments,omitempty"`
+	Model              string                         `json:"model"`
+	Input              string                         `json:"input"`
+	Stream             bool                           `json:"stream"`
+	Metadata           map[string]string              `json:"metadata,omitempty"`
+	RequireInlineFiles bool                           `json:"require_inline_files,omitempty"`
+	InlineFiles        []inlineFile                   `json:"inline_files,omitempty"`
+	Attachments        []session.PromptFileAttachment `json:"attachments,omitempty"`
 }
 
 type inlineFile struct {
@@ -44,6 +51,7 @@ type chunkFrame struct {
 		} `json:"delta"`
 	} `json:"choices"`
 	Error *struct {
+		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
 }
@@ -76,16 +84,6 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, fmt.Errorf("remote: prompt needs a session id")
 	}
 	st := h.session(sid)
-	h.mu.Lock()
-	mode := st.mode
-	selected := st.modelID
-	reasoning := st.reasoning
-	defaultModel := h.defModel
-	models := h.models
-	h.mu.Unlock()
-	if mode == "" {
-		mode = "agent"
-	}
 
 	// Stop closes any local permission or question immediately after the
 	// server acknowledges it. An open stream has a short window to deliver
@@ -110,15 +108,99 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	defer h.endTurn(st, owned)
 
+	if len(params.ImageParts) > 0 {
+		if err := h.checkInlineFiles(streamCtx, params.ImageParts); err != nil {
+			return nil, err
+		}
+	}
+	pending := h.takePendingSettings(st)
+	restore, uncertain := true, false
+	defer func() {
+		if uncertain {
+			pending.keepDefaults()
+		}
+		if restore || uncertain {
+			if restore && pending.hasChoices() {
+				pending.refused = true
+			}
+			h.restorePendingSettings(st, pending)
+		}
+	}()
+	var retryRevision *uint64
+	if pending.unconfirmed || (pending.refused && pending.hasChoices()) {
+		// Both a definite refusal and a lost response can leave a session
+		// behind. Check the same revision that supplied the snapshot.
+		probe, err := h.probeSettings(streamCtx, sid)
+		if err != nil && !isNotFound(err) {
+			return nil, fmt.Errorf("%w: check remote settings before retry: %w", errPromptNotSent, err)
+		}
+		if probe.Settings != nil {
+			if pending.unconfirmed {
+				pending.reconcileDefaults(*probe.Settings)
+			} else {
+				// A refused request did not consume --once, but a later
+				// explicit default disarms it even when the value is unchanged.
+				written := make(map[string]bool)
+				for _, field := range probe.Settings.WrittenDefaults {
+					written[field] = true
+				}
+				pending.remove(written)
+			}
+		}
+		pending.unconfirmed = false
+		retryRevision = probe.Revision
+	}
 	input, attachments := promptInput(params.Prompt)
+	input, revision, err := h.guardPermission(streamCtx, sid, input, retryRevision)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	pending.discardSuperseded(st)
+	send := pending
+	var held pendingPromptSettings
+	seq := st.writeSeq
+	if retryRevision != nil {
+		send, held = pending.splitArmed(armedSettings(st.overrides))
+	}
+	mode, profile := st.mode, st.pendingProfile
+	defaultModel := st.modelID
+	if defaultModel == "" {
+		defaultModel = h.defModel
+	}
+	models := h.models
+	h.mu.Unlock()
+	if mode == "" {
+		mode = "agent"
+	}
+	selected, reasoning := send.pendingModel, send.pendingReasoning
 	// Settings asked for before the server had this session travel as the
 	// commands that ask for them, at the start of its first prompt.
-	if pending := h.takePendingSettings(st); pending != "" {
-		input = pending + "\n" + input
+	changes := send.pendingSettings
+	if reasoning != "" && selected == "" {
+		// The server validates selector metadata before parsing slash
+		// commands. Send a held permanent /model with the reasoning
+		// selector, leaving temporary commands in their original order.
+		changes = slices.Clone(changes)
+		for i, ch := range changes {
+			if ch.Turns == 0 && ch.Model != nil {
+				selected = *ch.Model
+				changes[i].Model = nil
+			}
+		}
+	}
+	if commands := session.FormatSettingsCommands(changes); commands != "" {
+		input = commands + "\n" + input
 	}
 	body := responsesRequest{Model: mode, Input: input, Stream: true, Attachments: attachments}
 	if selected != "" {
 		body.Metadata = map[string]string{"model": selected}
+	}
+	if revision != nil {
+		if body.Metadata == nil {
+			body.Metadata = map[string]string{}
+		}
+		body.Metadata["ifSettingsRevision"] = strconv.FormatUint(*revision, 10)
 	}
 	if opts != nil && opts.Lang != "" {
 		if body.Metadata == nil {
@@ -143,12 +225,10 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		body.Metadata["runPlanSlug"] = slug
 	}
 	for _, part := range params.ImageParts {
-		if strings.TrimSpace(part.DataURL) == "" {
-			continue
-		}
 		body.InlineFiles = append(body.InlineFiles, inlineFile{Name: part.Name, DataURL: part.DataURL})
 	}
 
+	body.RequireInlineFiles = len(body.InlineFiles) > 0
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -165,6 +245,9 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		req.Header.Set(session.OriginHeader, origin)
 	}
 
+	// A transport error or a broken stream does not tell us whether the
+	// server applied the commands. Never replay a possibly spent override.
+	restore, uncertain = false, true
 	res, err := h.hc.Do(req)
 	if err != nil {
 		if h.endTurn(st, owned) || ctx.Err() != nil {
@@ -175,13 +258,27 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	defer func() { _ = res.Body.Close() }()
 
 	if res.StatusCode != http.StatusOK {
+		restore = res.StatusCode >= 400 && res.StatusCode < 500
+		uncertain = !restore
 		payload, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		if res.StatusCode == http.StatusConflict && sessionBusyPayload(payload) {
 			return nil, fmt.Errorf("remote foxxycode: %w", ErrSessionBusy)
 		}
-		return nil, h.remoteError(res, payload)
+		replyErr := h.remoteError(res, payload)
+		var apiErr *apiError
+		if revision != nil && errors.As(replyErr, &apiErr) && apiErr.code == "settings_changed" {
+			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
+			_, _ = h.probeSettings(refresh, sid)
+			cancel()
+		}
+		if ImagesRefused(replyErr) {
+			restore, uncertain = true, false
+		}
+		return nil, replyErr
 	}
 
+	// The HTTP headers can precede command parsing. A failed or truncated
+	// stream needs the same reconciliation as a lost HTTP response.
 	close(streamReady)
 	turn := &turnStream{h: h, ctx: turnCtx, sessionID: sid, sender: sender}
 	streamErr := readSSE(res.Body, turn.onFrame)
@@ -194,9 +291,27 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 
 	switch {
-	case turn.turnErr != "":
-		return nil, fmt.Errorf("remote foxxycode: %s", turn.turnErr)
+	case turn.turnErr != nil:
+		if ImagesRefused(turn.turnErr) {
+			restore, uncertain = true, false
+		}
+		return nil, turn.turnErr
 	case turn.done || cancelled:
+		uncertain = !turn.done
+		if profile != nil && turn.done && !cancelled {
+			h.mu.Lock()
+			if st.pendingProfile == profile {
+				st.pendingProfile = nil
+			}
+			h.mu.Unlock()
+		}
+		if retryRevision != nil && turn.done && !cancelled {
+			// The preflight snapshot predates the accepted commands. A
+			// client without events still needs the resulting selections.
+			refresh, cancel := context.WithTimeout(streamCtx, 2*time.Second)
+			h.finishRetry(refresh, sid, st, held, seq)
+			cancel()
+		}
 		stop := acp.StopReasonEndTurn
 		if cancelled {
 			stop = acp.StopReasonCancelled
@@ -238,7 +353,7 @@ type turnStream struct {
 	sessionID  string
 	sender     acp.UpdateSender
 	done       bool
-	turnErr    string
+	turnErr    error
 	stopReason string
 	// stopNotice is why the turn stopped before its answer (foxxycode_meta stop_notice).
 	stopNotice       string
@@ -389,7 +504,7 @@ func (t *turnStream) onFrame(f sseFrame) error {
 	case "error":
 		var env errorEnvelope
 		if json.Unmarshal([]byte(f.data), &env) == nil && env.Error.Message != "" {
-			t.turnErr = env.Error.Message
+			t.turnErr = &apiError{code: env.Error.Code, message: "remote foxxycode: " + env.Error.Message}
 		}
 	}
 	return nil
@@ -406,7 +521,7 @@ func (t *turnStream) onDataFrame(data string) error {
 		return nil // unknown frame shapes are skipped, not fatal
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
-		t.turnErr = chunk.Error.Message
+		t.turnErr = &apiError{code: chunk.Error.Code, message: "remote foxxycode: " + chunk.Error.Message}
 		return nil
 	}
 	for _, c := range chunk.Choices {

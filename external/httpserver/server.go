@@ -433,6 +433,9 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		// Default marks the row a session that selected no model runs on,
 		// so a client (the remote console) shows the model that will run.
 		Default bool `json:"default,omitempty"`
+		// Toolset is the toolsets[] preset the model names (models[].toolset):
+		// what a new chat on it is offered until it picks another.
+		Toolset string `json:"toolset,omitempty"`
 	}
 	out := struct {
 		Object string     `json:"object"`
@@ -489,6 +492,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 				ReasoningLevels:  cfg.ReasoningChoicesFor(ent),
 				ReasoningDefault: cfg.DefaultReasoningLevelFor(ent),
 				Default:          defaultModel != "" && mid == defaultModel,
+				Toolset:          ent.Toolset,
 			})
 		}
 	}
@@ -1242,7 +1246,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		Attachments []session.PromptFileAttachment `json:"attachments,omitempty"`
 		// InlineFiles carries base64 data URIs from the browser file picker.
 		// It is forwarded only when the effective YAML model is multimodal.
-		InlineFiles []inlineFileJSON `json:"inline_files,omitempty"`
+		RequireInlineFiles bool             `json:"require_inline_files,omitempty"`
+		InlineFiles        []inlineFileJSON `json:"inline_files,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1259,6 +1264,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := coerceMetadataJSON(body.Metadata); err != nil {
+		if len(body.InlineFiles) > 0 && httpModelIsFoxxyCodeProfile(model) {
+			s.queueError(w, http.StatusBadRequest, "invalid_picture_settings", err)
+			return
+		}
 		http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
 		return
 	}
@@ -1301,6 +1310,16 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
+	}
+	if body.RequireInlineFiles {
+		for i, file := range body.InlineFiles {
+			if err := session.ValidateInlineFile(file.DataURL); err != nil {
+				s.queueError(w, http.StatusBadRequest, "invalid_request", fmt.Errorf("inline_files[%d]: %w", i, err))
+				return
+			}
+		}
+	}
+	if httpModelIsFoxxyCodeProfile(model) {
 		// Filesystem hydration belongs outside turn admission: a slow attachment
 		// must not make every other composer send report session_busy.
 		cwdAbs, err := filepath.Abs(st.GetCWD())
@@ -1336,6 +1355,8 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	var profileChange session.SettingsChange
+	var profileRevision uint64
 	if httpModelIsFoxxyCodeProfile(model) {
 		unlock, lockErr := s.mgr.AcquireComposerTurnLockWaiting(ctx, sid, st, composerTurnLockWait)
 		if lockErr != nil {
@@ -1353,10 +1374,21 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		defer unlock()
 		if !session.SameWorkspacePath(hydratedCWD, st.GetCWD()) {
-			http.Error(w, `{"error":{"message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
+			http.Error(w, `{"error":{"code":"workspace_changed","message":"session workspace changed during attachment hydration; retry the request"}}`, http.StatusConflict)
 			return
 		}
-		if err := applyProfileSettings(ctx, s.mgr, st, sid, model, body.Metadata); err != nil {
+		var err error
+		profileRevision = st.SettingsRevision()
+		profileChange, err = profileSettingsChange(s.mgr, st, model, body.Metadata)
+		if err != nil {
+			if errors.Is(err, session.ErrSettingsChanged) {
+				s.queueError(w, http.StatusConflict, "settings_changed", err)
+				return
+			}
+			if len(body.InlineFiles) > 0 {
+				s.queueError(w, http.StatusBadRequest, "invalid_picture_settings", err)
+				return
+			}
 			if errors.Is(err, ErrInvalidMetadataModel) || errors.Is(err, ErrUnknownMetadataModel) {
 				http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, err.Error()), http.StatusBadRequest)
 				return
@@ -1365,6 +1397,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if runPlanRefusedInAskMode(model, body.Metadata) {
+			if len(body.InlineFiles) > 0 {
+				s.queueError(w, http.StatusBadRequest, "picture_plan_refused", errors.New("plan cannot be run in ask mode: switch to agent mode first"))
+				return
+			}
 			http.Error(w, `{"error":{"message":"plan cannot be run in ask mode: switch to agent mode first"}}`, http.StatusConflict)
 			return
 		}
@@ -1383,15 +1419,65 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	effectiveModel := model
 	if httpModelIsFoxxyCodeProfile(model) {
 		effectiveModel = effectiveYAMLModel(s.activeCfg(), st)
+		if len(inlineFiles) > 0 {
+			overrides := st.TurnOverrides()
+			if profileChange.Model != nil {
+				// Applying a new session model disarms its previous override.
+				effectiveModel, overrides = *profileChange.Model, nil
+			}
+			effectiveModel = session.PromptModelID(effectiveModel, overrides, body.Input)
+		}
 	}
 	if !configuredModelMultimodal(s.activeCfg(), effectiveModel) {
+		if len(inlineFiles) > 0 && body.RequireInlineFiles {
+			s.queueError(w, http.StatusBadRequest, "model_not_multimodal", errors.New("the selected model does not accept attachments"))
+			return
+		}
 		inlineFiles = nil
+	}
+	// Fit pictures for older clients too. Only required files make a
+	// preparation failure fatal before settings or HTTP 200 are committed.
+	var prepared *session.PreparedPictures
+	var originals []llm.ImagePart
+	if len(inlineFiles) > 0 {
+		originals = inlineFilesToImageParts(inlineFiles)
+		var fitErr error
+		prepared, fitErr = session.PreparePictures(originals)
+		if fitErr != nil && body.RequireInlineFiles {
+			s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", fitErr)
+			return
+		}
 	}
 	// inline_files are supported for both direct YAML calls and session profiles.
 
 	if httpModelIsFoxxyCodeProfile(model) {
-		// See the same block in handleChatCompletions: the relay is opened for every profile
-		// turn after locked admission and any profile settings change.
+		// The composer lock covers both storage and settings. A failed
+		// upload must not apply metadata or consume a one-turn choice.
+		var upload *session.AssetUpload
+		if body.RequireInlineFiles && len(originals) > 0 {
+			upload, err = session.StageAssets(originals, st.GetPersistedSessionDir())
+			if err != nil {
+				s.log.Warn("save uploaded files to assets", "error", err)
+				writeErrorReply(w, session.ErrAttachmentSave)
+				return
+			}
+			defer upload.Discard()
+		}
+		if len(inlineFiles) == 0 && !profileChange.Empty() {
+			profileRevision, err = s.mgr.CommitPromptSettings(sid, profileChange, profileRevision)
+			if errors.Is(err, session.ErrSettingsChanged) {
+				// Even a change unrelated to the model can prevent ask mode
+				// or a restricted toolset from being installed. Never run
+				// the prompt after a rejected metadata transaction.
+				writeErrorReply(w, err)
+				return
+			} else if err != nil {
+				http.Error(w, `{"error":{"message":"invalid metadata"}}`, http.StatusBadRequest)
+				return
+			}
+		}
+		// With files the manager validates the profile and inline commands
+		// together. A refusal after streaming starts travels in the error frame.
 		var bridge *Sender
 		profileCtx, cancelProfile := profileTurnContext(ctx, st, body.Stream)
 		defer cancelProfile()
@@ -1405,12 +1491,17 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		wireBridgeSession(bridge, st)
 		promptOpts := &session.PromptRunOpts{SkipTurnLock: true, SurfaceSystemPrompt: surfacePromptFromHTTP(body.Metadata), Lang: langFromHTTP(body.Metadata), IDESnapshotID: ideSnapshotIDFromHTTP(body.Metadata)}
+		promptOpts.SettingsRevision = &profileRevision
 		promptParams := acp.SessionPromptParams{
 			SessionID: sid,
 			Prompt:    promptBlocks,
 			Meta:      sessionPromptMetaFromHTTP(body.Metadata),
 		}
 		if len(inlineFiles) > 0 {
+			promptOpts.RequirePictures = body.RequireInlineFiles
+			promptOpts.PreparedPictures = prepared
+			promptOpts.Upload = upload
+			promptOpts.PictureSettings = profileChange
 			promptParams.ImageParts = make([]acp.ImagePartRef, len(inlineFiles))
 			for i, f := range inlineFiles {
 				promptParams.ImageParts[i] = acp.ImagePartRef{DataURL: f.DataURL, Name: f.Name}
@@ -1477,9 +1568,10 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 	imageParts := inlineFilesToImageParts(inlineFiles)
 	if err := session.SavePartsToAssets(imageParts, st.GetPersistedSessionDir()); err != nil {
 		s.log.Error("responses direct completion assets", "error", err)
-		http.Error(w, `{"error":{"message":"save inline files failed"}}`, http.StatusInternalServerError)
+		writeErrorReply(w, session.ErrAttachmentSave)
 		return
 	}
+	prepared.Apply(imageParts)
 
 	if body.Stream {
 		writeSSEHeaders(w)

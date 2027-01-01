@@ -1566,6 +1566,9 @@ func llmMsgsToFoxxyCodeOpenAIForSession(sessionID, assetsDir string, msgs []llm.
 		// OpenCode transcripts additionally set compacted on the folded head.
 		if m.CompactionSummary {
 			item["compaction_summary"] = true
+			if m.CompactionPromptBytes > 0 {
+				item["compaction_prompt_bytes"] = m.CompactionPromptBytes
+			}
 		}
 		if m.Compacted {
 			item["compacted"] = true
@@ -1918,6 +1921,9 @@ func (s *Server) foxxycodeSessionMessagesGet(w http.ResponseWriter, r *http.Requ
 		out["mode"] = string(st.GetMode())
 		// The whole snapshot, versioned: what the composer mirrors and what
 		// it names in metadata.settingsVersion when it sends.
+		// Read before the snapshot. A concurrent change can only make a
+		// conditional write fail, never make an old snapshot look current.
+		out["settingsRevision"] = st.SettingsRevision()
 		if snap, err := s.mgr.SessionSettings(id); err == nil {
 			out["settings"] = snap
 		}
@@ -1963,16 +1969,19 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		MarkActivityRead  bool    `json:"markActivityRead"`
 		SelectedModelID   *string `json:"selectedModelId"`
 		SelectedReasoning *string `json:"selectedReasoning"`
+		// SelectedToolset is a toolsets[] preset by name, or "default".
+		SelectedToolset *string `json:"selectedToolset"`
 		// Mode and PermissionMode are the operating mode and the permission
 		// mode; Turns > 0 changes the settings of this request for that many
 		// turns instead of for the session (the --count of a command).
-		Mode           *string   `json:"mode"`
-		PermissionMode *string   `json:"permissionMode"`
-		SessionOnly    bool      `json:"sessionOnly"`
-		Turns          int       `json:"turns"`
-		Tags           *[]string `json:"tags"`
-		Archived       *bool     `json:"archived"`
-		Pinned         *bool     `json:"pinned"`
+		Mode               *string   `json:"mode"`
+		PermissionMode     *string   `json:"permissionMode"`
+		SessionOnly        bool      `json:"sessionOnly"`
+		IfSettingsRevision *uint64   `json:"ifSettingsRevision"`
+		Turns              int       `json:"turns"`
+		Tags               *[]string `json:"tags"`
+		Archived           *bool     `json:"archived"`
+		Pinned             *bool     `json:"pinned"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
@@ -1980,6 +1989,13 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validated before anything is written, so a rejected mode cannot leave the
 	// other keys of the same patch half-applied.
+	t := session.NormalizeTitle(body.Title)
+	if length, tooLong := session.TitleTooLong(t); t != "" && tooLong {
+		http.Error(w, fmt.Sprintf(
+			`{"error":{"message":"title is %d characters long, keep it under %d"}}`,
+			length, session.MaxSessionTitleRunes), http.StatusBadRequest)
+		return
+	}
 	patchMode := ""
 	if body.Mode != nil {
 		patchMode = strings.TrimSpace(*body.Mode)
@@ -2002,19 +2018,21 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// surface's, so the change is validated once, logged, and mirrored by
 	// every client watching the session (event: session_settings).
 	change := session.SettingsChange{Source: "web", Turns: body.Turns, SessionOnly: body.SessionOnly}
-	clearModel := false
 	if body.SelectedModelID != nil {
 		mid := strings.TrimSpace(*body.SelectedModelID)
 		switch {
 		case mid == "":
-			// Clearing the selection goes back to the configured agent model.
-			clearModel = true
+			if body.Turns > 0 {
+				http.Error(w, `{"error":{"message":"selectedModelId cannot be cleared for a number of turns"}}`, http.StatusBadRequest)
+				return
+			}
 		case s.activeCfg() == nil || s.activeCfg().FindModelEntry(mid) == nil:
 			http.Error(w, fmt.Sprintf(`{"error":{"message":%q}}`, ErrUnknownMetadataModel.Error()), http.StatusBadRequest)
 			return
-		default:
-			change.Model = &mid
 		}
+		// The manager validates the reset with the rest of the patch before
+		// writing anything or disarming a temporary model.
+		change.Model = &mid
 	}
 	if body.SelectedReasoning != nil {
 		level := strings.TrimSpace(*body.SelectedReasoning)
@@ -2026,21 +2044,23 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		change.Reasoning = &level
 	}
+	change.Toolset = body.SelectedToolset
 	change.Mode = body.Mode
 	change.PermissionMode = body.PermissionMode
-	if clearModel {
-		if body.Turns > 0 {
-			http.Error(w, `{"error":{"message":"selectedModelId cannot be cleared for a number of turns"}}`, http.StatusBadRequest)
-			return
-		}
-		st.SetSelectedModelID("")
-		st.ClearTurnOverride(session.SettingModel)
-	}
-	if !change.Empty() || clearModel {
+	if !change.Empty() {
 		var snap acp.SessionSettings
 		var err error
-		if change.Empty() {
-			snap = s.mgr.PublishSessionSettings(id, st, "", "web")
+		if body.IfSettingsRevision != nil {
+			var revision uint64
+			revision, err = s.mgr.CommitPromptSettings(id, change, *body.IfSettingsRevision)
+			if errors.Is(err, session.ErrSettingsChanged) {
+				s.queueError(w, http.StatusConflict, "settings_changed", err)
+				return
+			}
+			if err == nil {
+				resp["settingsRevision"] = revision
+				snap, err = s.mgr.SessionSettings(id)
+			}
 		} else {
 			snap, err = s.mgr.ApplySessionSettings(r.Context(), id, change)
 		}
@@ -2063,6 +2083,9 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		if body.SelectedReasoning != nil {
 			resp["selectedReasoning"] = strings.TrimSpace(st.GetSelectedReasoning())
 		}
+		if body.SelectedToolset != nil {
+			resp["selectedToolset"] = st.GetSelectedToolset()
+		}
 	}
 	if body.MarkActivityRead {
 		did = true
@@ -2084,14 +2107,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// The same folding and the same limit the agent's session_describe writes
 	// through: a title is a row of a list whichever surface typed it, and two
 	// vocabularies for one field is how they drift apart.
-	t := session.NormalizeTitle(body.Title)
 	if t != "" {
-		if length, tooLong := session.TitleTooLong(t); tooLong {
-			http.Error(w, fmt.Sprintf(
-				`{"error":{"message":"title is %d characters long, keep it under %d"}}`,
-				length, session.MaxSessionTitleRunes), http.StatusBadRequest)
-			return
-		}
 		if body.TitleIfUnpinned {
 			// A suggestion, not a rename: it lands only while the session has
 			// no name of its own, and the check and the write are one step so
@@ -2137,7 +2153,7 @@ func (s *Server) foxxycodeSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !did {
-		http.Error(w, `{"error":{"message":"title, tags, archived, pinned, markActivityRead, mode, selectedModelId, or selectedReasoning required"}}`, http.StatusBadRequest)
+		http.Error(w, `{"error":{"message":"title, tags, archived, pinned, markActivityRead, mode, selectedModelId, selectedToolset, or selectedReasoning required"}}`, http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

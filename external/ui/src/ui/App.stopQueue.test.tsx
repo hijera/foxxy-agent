@@ -2215,7 +2215,10 @@ describe("a send the server never took keeps the prompt and its images", () => {
     backend.override = (r) =>
       r.path === "/v1/models"
         ? json({
-            data: [{ id: "test-model", owned_by: "test", multimodal: true }],
+            data: [
+              { id: "test-model", owned_by: "test", multimodal: true },
+              { id: "text-model", owned_by: "test" },
+            ],
           })
         : models?.(r);
     await mount();
@@ -2242,6 +2245,143 @@ describe("a send the server never took keeps the prompt and its images", () => {
     document.cookie = "foxxycode_llm_model=; Path=/; Max-Age=0";
   });
 
+  test("a refused image draft stays with its chat when starting a new one", async () => {
+    backend.override = (r) =>
+      r.path === "/v1/responses"
+        ? json({ error: { message: "images refused" } }, 400)
+        : undefined;
+    const text = "/model text-model inspect";
+    await composeWithImages(text);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    await expectPromptBack(text);
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    expect(document.cookie).toContain("foxxycode_llm_model=test-model");
+    await navigate(A);
+    await expectPromptBack(text);
+  });
+
+  test("switching chats isolates unsent files and restores them on return", async () => {
+    await composeWithImages("private draft");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    fireEvent.change(composer(), { target: { value: "only text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    const request = backend.requests.find((r) => r.path === "/v1/responses")!;
+    expect(JSON.parse(String(request.init.body)).inline_files).toBeUndefined();
+    await navigate(A);
+    await expectPromptBack("private draft");
+  });
+
+  test("Back and Forward keep only the current files of a local draft", async () => {
+    const localId = "draft_194";
+    localStorage.setItem(
+      "foxxycode_draft_sessions_v1",
+      JSON.stringify([
+        { localId, draftText: "local", updatedAt: new Date().toISOString() },
+      ]),
+    );
+    const openLocal = async () => {
+      await act(async () => {
+        history.replaceState(null, "", "/#/draft/" + localId);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      await waitFor(() => expect(composer()).toHaveValue("local"));
+    };
+    await composeWithImages("original");
+    await openLocal();
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images().slice(0, 1) },
+    });
+    await screen.findByText("one.png");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    await openLocal();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove one.png" }),
+    );
+    await navigate(B);
+    await openLocal();
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+  });
+
+  test("leaving the start screen by history gives unsent files a draft", async () => {
+    await composeWithImages("original");
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images() },
+    });
+    await screen.findByText("three.png");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    const drafts = JSON.parse(
+      localStorage.getItem("foxxycode_draft_sessions_v1") ?? "[]",
+    );
+    expect(drafts).toHaveLength(1);
+    await act(async () => {
+      history.replaceState(null, "", "/#/draft/" + drafts[0].localId);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await expectPromptBack("");
+  });
+
+  test("a delayed first send cannot adopt another chat's files", async () => {
+    const info = deferred<Response>();
+    backend.override = (r) =>
+      r.path === "/foxxycode/info" ? info.promise : undefined;
+    await composeWithImages("original");
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    fireEvent.change(composer(), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(backend.posts).toHaveLength(0);
+    await navigate(B);
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images() },
+    });
+    await screen.findByText("three.png");
+    await act(async () => info.resolve(json({})));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    const path = "/foxxycode/sessions/" + backend.posts[0]!.sid + "/queue";
+    fireEvent.change(composer(), { target: { value: "follow-up" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Queue this message" }),
+    );
+    await waitFor(() => expect(backend.count(path, "POST")).toBe(1));
+    const queued = backend.requests.find(
+      (r) => r.path === path && r.method === "POST",
+    )!;
+    expect(JSON.parse(String(queued.init.body)).inline_files).toEqual([]);
+    await navigate(B);
+    await expectPromptBack("");
+  });
+
+  test("an accepted inline model pick becomes the new default", async () => {
+    await composeWithImages("/model text-model inspect");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() =>
+      expect(document.cookie).toContain("foxxycode_llm_model=text-model"),
+    );
+  });
+
+  test("requires delivery of images on an idle turn", async () => {
+    await composeWithImages("Read these screenshots");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    const request = backend.requests.find(
+      (r) => r.path === "/v1/responses" && r.method === "POST",
+    )!;
+    const body = JSON.parse(String(request.init.body));
+    expect(body.inline_files).toHaveLength(3);
+    expect(body.require_inline_files).toBe(true);
+  });
+
   test("queues multiple MIME-less pasted screenshots as image data URLs", async () => {
     backend.activity.set(A, true);
     await composeWithImages("Queue these screenshots", "");
@@ -2255,6 +2395,7 @@ describe("a send the server never took keeps the prompt and its images", () => {
     )!;
     const body = JSON.parse(String(request.init.body));
     expect(body.inline_files).toHaveLength(3);
+    expect(body.require_inline_files).toBe(true);
     expect(
       body.inline_files.every((file: { data_url: string }) =>
         file.data_url.startsWith("data:image/png;base64,"),

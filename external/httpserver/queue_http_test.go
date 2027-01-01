@@ -13,6 +13,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/llm"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -105,6 +108,8 @@ func TestQueueHTTPRefusesAnInlineFileThatIsNotAFileDataURL(t *testing.T) {
 	for _, dataURL := range []string{
 		"https://example.com/pixel.png",
 		"data:image/png,not-base64",
+		"DATA:image/png;base64,QQ==",
+		"data:image/png;BASE64,QQ==",
 		"data:image/png;base64,",
 		"data:;base64,YQ==",
 	} {
@@ -224,5 +229,183 @@ func TestQueueResponsesRemainConsistentDuringMutations(t *testing.T) {
 		if !ok || !slices.EqualFunc(got.Messages, want.([]session.QueuedMessage), func(a, b session.QueuedMessage) bool { return reflect.DeepEqual(a, b) }) {
 			t.Fatalf("version %d: response messages %+v, recorded snapshot %+v", got.Version, got.Messages, want)
 		}
+	}
+}
+
+func TestQueueRefusesWholeMessageWhenFilesRequired(t *testing.T) {
+	s := runningQueueStand(t, true)
+	status, out := postQueue(t, s, `{"text":"inspect","require_inline_files":true,"inline_files":[{"name":"pixel.png","data_url":"`+queueFeatureImage+`"}]}`)
+	rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil || status != http.StatusBadRequest || len(rows) != 0 {
+		t.Fatalf("queue: %d %v rows=%d err=%v", status, out, len(rows), err)
+	}
+}
+
+func TestRemoteTakeBackLargePicture(t *testing.T) {
+	s := runningQueueStand(t, false)
+	h, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	part := acp.ImagePartRef{Marker: 1, Name: "big.png", DataURL: "data:image/png;base64," + strings.Repeat("AAAA", (1<<20)+1)}
+	msg, queued, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, "inspect [image #1]", "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
+	if err != nil || !queued {
+		t.Fatalf("queue: %v %v", queued, err)
+	}
+	rows, err := h.QueuedTurnMessages(s.sessionID)
+	if err != nil || len(rows) != 1 || len(rows[0].ImageParts) != 1 || rows[0].ImageParts[0].EncodedBytes != len(part.DataURL) || rows[0].ImageParts[0].DataURL != "" {
+		t.Fatalf("missing encoded length in queue listing: %v", err)
+	}
+	// A client with a smaller budget must leave the entire message in place.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, s.queueURL("/"+msg.ID)+"?max_response_bytes=4194304", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("small budget: HTTP %d", resp.StatusCode)
+	}
+	taken, left, err := h.TakeBackQueuedTurnMessage(s.sessionID, msg.ID)
+	if err != nil || len(taken.ImageParts) != 1 || taken.ImageParts[0] != part || taken.Text != msg.Text || len(left) != 0 {
+		t.Fatalf("take back: %v, got %d files, %d waiting", err, len(taken.ImageParts), len(left))
+	}
+}
+
+func TestQueueTakeBackRejectsStaleSnapshot(t *testing.T) {
+	s := runningQueueStand(t, false)
+	mgr := s.srv.mgr
+	msg, _, err := mgr.EnqueueTurnMessage(s.sessionID, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := mgr.SessionByID(s.sessionID)
+	_, version := st.QueueSnapshot()
+	if _, _, err := mgr.EnqueueTurnMessage(s.sessionID, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.TakeBackQueuedTurnMessageAtVersion(s.sessionID, msg.ID, version); err == nil {
+		t.Fatal("removed from a changed queue")
+	}
+	if rows := st.QueuedMessages(); len(rows) != 2 || rows[0].ID != msg.ID {
+		t.Fatalf("queue changed: %+v", rows)
+	}
+}
+
+func TestRemoteQueueAcknowledgesLargeText(t *testing.T) {
+	s := runningQueueStand(t, false)
+	h, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	part := acp.ImagePartRef{Name: "chart.png", DataURL: queueFeatureImage}
+	text := strings.Repeat("a", 2<<20) + " [image #1]"
+	msg, ok, _, err := h.EnqueueFollowUpWithLocale(t.Context(), s.sessionID, text, "console", session.QueueModeAfterTurn, []acp.ImagePartRef{part}, "en")
+	if err != nil || !ok || msg.ID == "" || msg.Text != text {
+		t.Fatalf("queue receipt: id=%q queued=%t err=%v", msg.ID, ok, err)
+	}
+}
+
+func TestEmptyTakebackBudget(t *testing.T) {
+	s := runningQueueStand(t, false)
+	status, _ := postQueue(t, s, `{"text":"inspect","mode":"after_turn","inline_files":[{"name":"pixel.png","data_url":"`+queueFeatureImage+`"}]}`)
+	rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil || status != http.StatusCreated || len(rows) != 1 {
+		t.Fatalf("queue: %d %d %v", status, len(rows), err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, s.queueURL("/"+rows[0].ID)+"?max_response_bytes=", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	left, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusBadRequest || len(left) != 1 {
+		t.Fatalf("empty budget: HTTP %d, %d rows left, expected HTTP 400 and 1 row", res.StatusCode, len(left))
+	}
+}
+
+func TestQueueHTTPRejectsInvalidMarkerBeforeEnqueue(t *testing.T) {
+	s := runningQueueStand(t, false)
+	for _, v := range []string{"-1", "0", "null", "1.5"} {
+		status, _ := postQueue(t, s, `{"text":"inspect","inline_files":[{"data_url":"`+queueFeatureImage+`","marker":`+v+`}]}`)
+		rows, err := s.srv.mgr.QueuedTurnMessages(s.sessionID)
+		if err != nil || status != http.StatusBadRequest || len(rows) != 0 {
+			t.Fatalf("marker %s: HTTP %d, rows=%d, err=%v", v, status, len(rows), err)
+		}
+	}
+}
+
+func TestRequiredFilesRefusedBeforeStartingStreamOrQueue(t *testing.T) {
+	s := runningQueueStand(t, false)
+	files := make([]acp.ImagePartRef, llm.MaxRequestPictures+1)
+	for i := range files {
+		files[i].DataURL = queueFeatureImage
+	}
+	client, err := remote.NewHandler(remote.Options{BaseURL: s.ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, _, _, err := client.EnqueueFollowUpWithMode(t.Context(), s.sessionID, "look", "console", session.QueueModeSteer, files); err == nil {
+		t.Fatal("oversized batch queued")
+	}
+	s.release()
+	<-s.turnDone
+	_, err = client.HandleSessionPromptWithSender(t.Context(), acp.SessionPromptParams{
+		SessionID: s.sessionID, Prompt: []acp.ContentBlock{{Type: "text", Text: "look"}}, ImageParts: files,
+	}, &recordingClientSender{}, nil)
+	if !remote.ImagesRefused(err) {
+		t.Fatalf("expected a refusal before the stream so the console can restore its draft, got %v", err)
+	}
+}
+
+func TestRejectedChangesMode(t *testing.T) {
+	s := runningQueueStand(t, false)
+	before := s.srv.mgr.SessionByID(s.sessionID).GetMode()
+	var pics []string
+	for i := 0; i <= llm.MaxRequestPictures; i++ {
+		pics = append(pics, `{"name":"a.png","data_url":"`+queueFeatureImage+`"}`)
+	}
+	status, out := postQueue(t, s, `{"text":"/ask\ninspect","require_inline_files":true,"inline_files":[`+strings.Join(pics, ",")+`]}`)
+	if status != 400 || out["error"].(map[string]any)["code"] != "picture_budget_exceeded" {
+		t.Fatalf("fixture %d %v", status, out)
+	}
+	if after := s.srv.mgr.SessionByID(s.sessionID).GetMode(); before != after {
+		t.Fatalf("rejected 21 pictures, mode switched from %s to %s", before, after)
+	}
+}
+
+func TestQueueFullLeavesModeUnchanged(t *testing.T) {
+	s := runningQueueStand(t, false)
+	st := s.srv.mgr.SessionByID(s.sessionID)
+	before := st.GetMode()
+	for i := 0; i < session.MaxQueuedMessages; i++ {
+		if _, err := st.EnqueueMessage("wait"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserved := st.ReserveQueuedMessages()
+	defer st.CommitQueuedMessages(len(reserved))
+	if len(reserved) != session.MaxQueuedMessages || len(st.QueuedMessages()) != 0 {
+		t.Fatal("expected only reserved slots")
+	}
+	status, out := postQueue(t, s, `{"text":"/ask\ninspect","require_inline_files":true,"inline_files":[{"name":"a.png","data_url":"`+queueFeatureImage+`"}]}`)
+	if status != 409 || out["error"].(map[string]any)["code"] != "queue_full" {
+		t.Fatalf("fixture %d %v", status, out)
+	}
+	if after := st.GetMode(); after != before {
+		t.Fatalf("rejected 409 queue_full changed mode %q -> %q", before, after)
 	}
 }

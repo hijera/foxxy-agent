@@ -1,12 +1,22 @@
 package remote
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
+
+// QueueResponseLimit bounds a receipt or a take-back including the
+// remaining rows, the text and all inline files.
+const QueueResponseLimit = 32 << 20
+
+// HTTP 201 has already committed the message. An incomplete snapshot
+// must not cause the console to restore the draft and submit it twice.
+var errQueueReceipt = errors.New("message queued but queue snapshot unavailable")
 
 // queueResponse is what the queue routes answer with.
 type queueResponse struct {
@@ -126,6 +136,9 @@ func (h *Handler) EnqueueTurnMessage(sessionID, text string) (session.QueuedMess
 	fence := h.queueRequestFence(sessionID)
 	var out queueResponse
 	err := h.postJSON(h.controlCtx, queuePath(sessionID), map[string]string{"text": text}, &out)
+	if errors.Is(err, errQueueReceipt) {
+		return session.QueuedMessage{Text: text}, nil, nil
+	}
 	if err != nil {
 		return session.QueuedMessage{}, nil, translateQueueError(err)
 	}
@@ -186,7 +199,11 @@ func (h *Handler) TakeBackQueuedTurnMessage(sessionID, messageID string) (sessio
 			InlineFiles []acp.ImagePartRef `json:"inline_files"`
 		} `json:"message"`
 	}
-	if err := h.deleteJSON(h.controlCtx, queuePath(sessionID)+"/"+url.PathEscape(messageID), &out); err != nil {
+	// POST accepts a 16 MiB request. The answer also includes file
+	// descriptors and the rest of the queue.
+	const maxBytes = QueueResponseLimit
+	path := queuePath(sessionID) + "/" + url.PathEscape(messageID) + "?max_response_bytes=" + strconv.Itoa(maxBytes)
+	if err := h.deleteJSONWithin(h.controlCtx, path, &out, maxBytes); err != nil {
 		return session.QueuedMessage{}, nil, translateQueueError(err)
 	}
 	h.publishQueue(sessionID, out.queueResponse, fence)

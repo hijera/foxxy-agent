@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hijera/foxxycode-agent/internal/acp"
+	"github.com/hijera/foxxycode-agent/internal/remote"
 	"github.com/hijera/foxxycode-agent/internal/session"
 )
 
@@ -16,6 +17,7 @@ type dropBackend struct {
 	backend
 	rows     []session.QueuedMessage
 	taken    session.QueuedMessage
+	takenID  string
 	queued   []acp.ImagePartRef
 	queuedTo string
 }
@@ -25,6 +27,7 @@ func (d *dropBackend) QueuedTurnMessages(string) ([]session.QueuedMessage, error
 }
 
 func (d *dropBackend) TakeBackQueuedTurnMessage(_, messageID string) (session.QueuedMessage, []session.QueuedMessage, error) {
+	d.takenID = messageID
 	if d.taken.ID != messageID {
 		return session.QueuedMessage{}, d.rows, session.ErrQueuedMessageNotFound
 	}
@@ -35,6 +38,18 @@ func (d *dropBackend) EnqueueFollowUpWithMode(_ context.Context, _, text, _ stri
 	d.queuedTo = text
 	d.queued = parts
 	return session.QueuedMessage{ID: "q_new", Text: text, ImageParts: parts}, true, "", nil
+}
+
+func TestLocalQueuedModelPickCompletesOnUILoop(t *testing.T) {
+	a := multimodalApp(t)
+	a.mgr = &dropBackend{}
+	a.enqueuePromptWithMode("/model stub/eyes inspect", session.QueueModeSteer, false)
+	if got := loadConsoleState(a.config().Paths.Home).LastModel; got != "stub/eyes" {
+		t.Fatalf("local queue returned before remembering the model: %q", got)
+	}
+	if len(a.updatesCh) != 0 {
+		t.Fatal("local model pick posted back to the UI loop")
+	}
 }
 
 // While the first-use question is open, "1" and "2" answer it only on an empty
@@ -96,17 +111,9 @@ func TestQueueDropRestoresImagesWithTheText(t *testing.T) {
 		rows:  []session.QueuedMessage{{ID: "q_1", Text: "look"}},
 		taken: session.QueuedMessage{ID: "q_1", Text: "look", ImageParts: []acp.ImagePartRef{img}},
 	}
-	res := runQueueCommand(mgr, "sess", "drop 1")
-	if res.err != nil {
-		t.Fatal(res.err)
-	}
-	if res.text != "look" || len(res.images) != 1 || res.images[0].DataURL != img.DataURL {
-		t.Fatalf("drop answered %+v, want the text with its image", res)
-	}
-
-	a := newTestApp(t)
+	a := multimodalApp(t)
 	a.mgr = mgr
-	a.applyQueueResult(res)
+	a.dispatchQueueCommand("drop 1")
 	if got := a.editor.PendingText(); got != "look" {
 		t.Fatalf("the input holds %q, want the taken-back text", got)
 	}
@@ -123,5 +130,22 @@ func TestQueueDropRestoresImagesWithTheText(t *testing.T) {
 	}
 	if len(a.draftImages) != 0 {
 		t.Fatalf("the draft kept %+v after the images rode out", a.draftImages)
+	}
+}
+
+func TestBusyTurnQueuesResolvedImagesOnlyOnce(t *testing.T) {
+	a := multimodalApp(t)
+	mgr := &dropBackend{}
+	a.mgr = mgr
+	a.sessionID = "active"
+	a.attachImage([]byte("one"), "image/png", "one.png")
+	text := a.editor.PendingText()
+	row := newUserMessage(a.theme, text)
+	a.chat.AddChild(row)
+	a.applyLoopMessage(updateMsg{update: turnDone{
+		sessionID: a.sessionID, text: text, row: row, images: a.imagePartsFor(text), err: remote.ErrSessionBusy,
+	}})
+	if len(mgr.queued) != 1 || mgr.queuedTo != text {
+		t.Fatalf("busy retry: %q, %d files", mgr.queuedTo, len(mgr.queued))
 	}
 }
