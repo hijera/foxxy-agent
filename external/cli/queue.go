@@ -341,7 +341,13 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 			}
 		}
 		if remember != nil {
-			a.postUI(remember)
+			// Local queue work already runs on the UI loop. Posting to its
+			// own channel could block the only reader when the buffer fills.
+			if local {
+				remember()
+			} else {
+				a.postUI(remember)
+			}
 		}
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a

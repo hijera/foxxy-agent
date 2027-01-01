@@ -2276,6 +2276,71 @@ describe("a send the server never took keeps the prompt and its images", () => {
     await expectPromptBack("private draft");
   });
 
+  test("Back and Forward keep only the current files of a local draft", async () => {
+    const localId = "draft_194";
+    localStorage.setItem(
+      "foxxycode_draft_sessions_v1",
+      JSON.stringify([
+        { localId, draftText: "local", updatedAt: new Date().toISOString() },
+      ]),
+    );
+    const openLocal = async () => {
+      await act(async () => {
+        history.replaceState(null, "", "/#/draft/" + localId);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      await waitFor(() => expect(composer()).toHaveValue("local"));
+    };
+    await composeWithImages("original");
+    await openLocal();
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images().slice(0, 1) },
+    });
+    await screen.findByText("one.png");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    await openLocal();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove one.png" }),
+    );
+    await navigate(B);
+    await openLocal();
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+  });
+
+  test("a delayed first send cannot adopt another chat's files", async () => {
+    const info = deferred<Response>();
+    backend.override = (r) =>
+      r.path === "/foxxycode/info" ? info.promise : undefined;
+    await composeWithImages("original");
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    fireEvent.change(composer(), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(backend.posts).toHaveLength(0);
+    await navigate(B);
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images() },
+    });
+    await screen.findByText("three.png");
+    await act(async () => info.resolve(json({})));
+    await waitFor(() => expect(backend.posts).toHaveLength(1));
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    const path = "/foxxycode/sessions/" + backend.posts[0]!.sid + "/queue";
+    fireEvent.change(composer(), { target: { value: "follow-up" } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Queue this message" }),
+    );
+    await waitFor(() => expect(backend.count(path, "POST")).toBe(1));
+    const queued = backend.requests.find(
+      (r) => r.path === path && r.method === "POST",
+    )!;
+    expect(JSON.parse(String(queued.init.body)).inline_files).toEqual([]);
+    await navigate(B);
+    await expectPromptBack("");
+  });
+
   test("an accepted inline model pick becomes the new default", async () => {
     await composeWithImages("/model text-model inspect");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));

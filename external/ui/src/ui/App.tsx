@@ -965,6 +965,13 @@ export function App() {
   // Reuse the refusal path so reopening must verify the session's creation
   // time before it can recover any bytes, even if the id has been reused.
   const holdAttachedDraft = useStableHandler(() => {
+    if (activeDraftId) {
+      // Back/Forward bypass pickSession and goHome. Never recreate a
+      // local draft that was just deleted or sent.
+      if (readClientDraftSessions().some((row) => row.localId === activeDraftId))
+        keepLocalFiles(activeDraftId);
+      return;
+    }
     const owner = draftOwnersRef.current.get(sessionId);
     if (!owner) return;
     const saved = editingPrevDraftRef.current;
@@ -976,12 +983,13 @@ export function App() {
       : submission;
   });
   useLayoutEffect(() => {
+    draftVisitRef.current++;
     // The first send promotes the start screen to a session. Files held
     // back for a text-only model still belong to that same conversation.
     if (!sessionId || sessionId !== firstSendSidRef.current)
       setComposerFiles(localDraftFilesRef.current.get(activeDraftId) ?? []);
     firstSendSidRef.current = "";
-    if (sessionId) return holdAttachedDraft;
+    if (sessionId || activeDraftId) return holdAttachedDraft;
   }, [sessionId, activeDraftId, holdAttachedDraft]);
 
   function restoreSubmission(
@@ -5228,6 +5236,11 @@ export function App() {
     }
   }
 
+  function keepLocalFiles(localId: string) {
+    if (composerFiles.length) localDraftFilesRef.current.set(localId, composerFiles);
+    else localDraftFilesRef.current.delete(localId);
+  }
+
   function persistComposerDraftBeforeLeave() {
     if (sessionId.trim()) {
       return;
@@ -5238,8 +5251,7 @@ export function App() {
       return;
     }
     const localId = existing || newClientDraftId();
-    if (composerFiles.length) localDraftFilesRef.current.set(localId, composerFiles);
-    else localDraftFilesRef.current.delete(localId);
+    keepLocalFiles(localId);
     if (!existing) {
       const pastes = pasteLiteralsRef.current;
       for (const [key, paste] of pastes) {
@@ -5380,6 +5392,7 @@ export function App() {
     // screen opens on the folder last picked in this browser (the effect on
     // the session id reads it once the chat is gone), on that folder's branch.
     if (!discardDraft) persistComposerDraftBeforeLeave();
+    if (!sessionId && !activeDraftId) draftVisitRef.current++;
     setComposerFiles([]);
     setSessionsOpen(false);
     setSchedulerOpen(false);
@@ -5867,7 +5880,6 @@ export function App() {
   }
 
   useEffect(() => {
-    draftVisitRef.current++;
     if (sessionId) setStartNotice("");
     setEditingUserMsgIdx(null);
     setEditingAssetNote("");
@@ -7005,7 +7017,9 @@ export function App() {
           );
           setActiveDraftId("");
         }
-        firstSendSidRef.current = sid;
+        // While permissions loaded the operator may have moved to another
+        // composer. Never promote that composer's files with this request.
+        if (visit === draftVisitRef.current) firstSendSidRef.current = sid;
         openSessionFromRoute(sid);
       }
       sidEffective = sid;

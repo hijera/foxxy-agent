@@ -40,6 +40,18 @@ func (d *dropBackend) EnqueueFollowUpWithMode(_ context.Context, _, text, _ stri
 	return session.QueuedMessage{ID: "q_new", Text: text, ImageParts: parts}, true, "", nil
 }
 
+func TestLocalQueuedModelPickCompletesOnUILoop(t *testing.T) {
+	a := multimodalApp(t)
+	a.mgr = &dropBackend{}
+	a.enqueuePromptWithMode("/model stub/eyes inspect", session.QueueModeSteer, false)
+	if got := loadConsoleState(a.config().Paths.Home).LastModel; got != "stub/eyes" {
+		t.Fatalf("local queue returned before remembering the model: %q", got)
+	}
+	if len(a.updatesCh) != 0 {
+		t.Fatal("local model pick posted back to the UI loop")
+	}
+}
+
 // While the first-use question is open, "1" and "2" answer it only on an empty
 // input: a digit typed into the next message is part of that message.
 func TestQueueChoiceKeysDoNotStealTheDraft(t *testing.T) {
