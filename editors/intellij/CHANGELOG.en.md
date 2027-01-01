@@ -10,6 +10,8 @@
 ## Unreleased — 2026-12-28
 
 **Chat attachments.**
+Large screenshots reach the model as smaller copies. The chat keeps the originals. If an attachment cannot be sent, the message returns to the composer, including when you add it to the queue.
+
 When a file name is too long or contains invalid characters, the session saves the copy under a safe name. The message keeps the original name. If the attachment cannot be saved, you see an error before the request reaches the model. If the preview fails, the saved original still goes through. Pictures attached to `/compact` or a rejected prompt no longer appear in the next message. A rejected attachment or an invalid chat title leaves your tool preset unchanged.
 
 **Continuing a long task.**

@@ -7298,6 +7298,7 @@ export function App() {
         reqBody.inline_files = inlineFiles.filter(
           (f): f is { name: string; data_url: string } => f !== null,
         );
+        reqBody.require_inline_files = true;
       }
       const yamlSel = llmModel.trim();
       const reasoningSel = llmReasoning.trim();
@@ -9424,6 +9425,7 @@ export function App() {
                 text: body,
                 mode,
                 inline_files: inlineFiles,
+                ...(inlineFiles.length > 0 ? { require_inline_files: true } : {}),
                 lang: locale,
               }),
             },

@@ -1435,14 +1435,16 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		}
 		inlineFiles = nil
 	}
-	// Check required files before applying settings or committing HTTP 200.
+	// Fit pictures for older clients too. Only required files make a
+	// preparation failure fatal before settings or HTTP 200 are committed.
 	var prepared *session.PreparedPictures
 	var originals []llm.ImagePart
-	if body.RequireInlineFiles && len(inlineFiles) > 0 {
+	if len(inlineFiles) > 0 {
 		originals = inlineFilesToImageParts(inlineFiles)
-		prepared, err = session.PreparePictures(originals)
-		if err != nil {
-			s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", err)
+		var fitErr error
+		prepared, fitErr = session.PreparePictures(originals)
+		if fitErr != nil && body.RequireInlineFiles {
+			s.queueError(w, http.StatusBadRequest, "picture_budget_exceeded", fitErr)
 			return
 		}
 	}
@@ -1452,7 +1454,7 @@ func (s *Server) handleResponsesCreateOnce(w http.ResponseWriter, r *http.Reques
 		// The composer lock covers both storage and settings. A failed
 		// upload must not apply metadata or consume a one-turn choice.
 		var upload *session.AssetUpload
-		if len(originals) > 0 {
+		if body.RequireInlineFiles && len(originals) > 0 {
 			upload, err = session.StageAssets(originals, st.GetPersistedSessionDir())
 			if err != nil {
 				s.log.Warn("save uploaded files to assets", "error", err)

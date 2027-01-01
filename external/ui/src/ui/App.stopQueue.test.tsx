@@ -2242,6 +2242,18 @@ describe("a send the server never took keeps the prompt and its images", () => {
     document.cookie = "foxxycode_llm_model=; Path=/; Max-Age=0";
   });
 
+  test("requires delivery of images on an idle turn", async () => {
+    await composeWithImages("Read these screenshots");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.count("/v1/responses", "POST")).toBe(1));
+    const request = backend.requests.find(
+      (r) => r.path === "/v1/responses" && r.method === "POST",
+    )!;
+    const body = JSON.parse(String(request.init.body));
+    expect(body.inline_files).toHaveLength(3);
+    expect(body.require_inline_files).toBe(true);
+  });
+
   test("queues multiple MIME-less pasted screenshots as image data URLs", async () => {
     backend.activity.set(A, true);
     await composeWithImages("Queue these screenshots", "");
@@ -2255,6 +2267,7 @@ describe("a send the server never took keeps the prompt and its images", () => {
     )!;
     const body = JSON.parse(String(request.init.body));
     expect(body.inline_files).toHaveLength(3);
+    expect(body.require_inline_files).toBe(true);
     expect(
       body.inline_files.every((file: { data_url: string }) =>
         file.data_url.startsWith("data:image/png;base64,"),

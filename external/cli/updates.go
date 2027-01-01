@@ -102,7 +102,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 				return
 			}
 			a.appendStatus(roleDim, "The session is busy with another turn; your message was queued for it.")
-			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend, u.permission)
+			a.enqueueResolved(u.text, session.QueueModeSteer, false, u.images, 0, u.finishSend, u.permission, nil)
 			u.finishSend = nil
 			return
 		}

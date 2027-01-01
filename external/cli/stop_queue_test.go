@@ -384,6 +384,70 @@ func TestRemoteControlsQueueReplyDoesNotBlockInputOrRegressVersion(t *testing.T)
 	}
 }
 
+func TestRemoteControlsEndedTurnStartsOnePrompt(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.turnEvent(t, sharedControlSession, true)
+	f.mu.Lock()
+	f.queueError = "no_active_turn"
+	f.mu.Unlock()
+	f.app.editor.SetText("start the next turn")
+	f.app.dispatchInput([]byte("\r"))
+	f.request(t, "queue")
+	f.app.editor.SetText("another draft")
+	f.app.workers.Wait()
+	drainControls(f.app)
+	f.app.workers.Wait()
+	drainControls(f.app)
+	f.mu.Lock()
+	posts := f.promptPosts
+	f.mu.Unlock()
+	if posts != 1 || f.app.editor.PendingText() != "another draft" {
+		t.Fatalf("prompt posts = %d, draft = %q", posts, f.app.editor.PendingText())
+	}
+}
+
+func TestRemoteControlsEndedTurnDoesNotLoopOnBusy(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.turnEvent(t, sharedControlSession, true)
+	f.mu.Lock()
+	f.queueError = "no_active_turn"
+	f.busyPosts = 1
+	f.mu.Unlock()
+	f.app.editor.SetText("try once")
+	f.app.dispatchInput([]byte("\r"))
+	f.request(t, "queue")
+	f.app.workers.Wait()
+	drainControls(f.app)
+	f.request(t, "prompt")
+	f.app.workers.Wait()
+	// Another client took the session before the prompt arrived.
+	f.app.remoteTurnActive = true
+	drainControls(f.app)
+	f.request(t, "queue")
+	f.app.workers.Wait()
+	drainControls(f.app)
+	if f.app.turnActive || f.app.editor.PendingText() != "try once" {
+		t.Fatal("a second queue refusal should return the draft")
+	}
+}
+
+func TestRemoteControlsEndedTurnRespectsNewerActivity(t *testing.T) {
+	f := newRemoteControlStand(t)
+	f.turnEvent(t, sharedControlSession, true)
+	f.mu.Lock()
+	f.queueError = "no_active_turn"
+	f.mu.Unlock()
+	f.app.editor.SetText("keep this draft")
+	f.app.dispatchInput([]byte("\r"))
+	f.app.workers.Wait()
+	// A new turn was announced while the refusal was in flight.
+	f.app.remoteActivityRevision++
+	drainControls(f.app)
+	if f.app.turnActive || f.app.editor.PendingText() != "keep this draft" {
+		t.Fatal("late refusal started a prompt over a newer turn")
+	}
+}
+
 func TestRemoteControlsQueueRefusalPreservesDraftAndAdmission(t *testing.T) {
 	for _, code := range []string{"no_active_turn", "queue_full"} {
 		t.Run(code, func(t *testing.T) {

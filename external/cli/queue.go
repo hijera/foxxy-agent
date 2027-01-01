@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -276,12 +277,19 @@ func (a *App) queueAfterSettings(text string, mode session.QueueMode, savePrefer
 	if a.rejectImages(text, images, true) {
 		return
 	}
-	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil, permission)
+	// A typed message routed only by remote activity can start a prompt
+	// if the server says that turn has ended. A session_busy retry cannot.
+	var fallback *uint64
+	if menuAttempt == 0 && a.remoteURL != "" && a.remoteTurnActive && !a.turnActive {
+		revision := a.remoteActivityRevision
+		fallback = &revision
+	}
+	a.enqueueResolved(text, mode, savePreference, append(images, a.imagePartsFor(text)...), menuAttempt, nil, permission, fallback)
 }
 
 // enqueueResolved also accepts a turn refused with session_busy. Its
 // images have already been resolved, so the retry must not append them again.
-func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func(), permission promptPermission) {
+func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreference bool, images []acp.ImagePartRef, menuAttempt int, finishSend func(), permission promptPermission, fallback *uint64) {
 	body := strings.TrimSpace(text)
 	if body == "" && len(images) == 0 {
 		return
@@ -325,7 +333,11 @@ func (a *App) enqueueResolved(text string, mode session.QueueMode, savePreferenc
 			message, queued, _, err = mgr.EnqueueFollowUp(ctx, sessionID, outbound, "console")
 		}
 		if err != nil {
-			return queueResult{action: "enqueue", text: body, permission: permission, images: images, menuAttempt: menuAttempt, err: fmt.Errorf("could not queue the message: %w", err)}
+			return queueResult{
+				action: "enqueue", text: body, permission: permission, images: images, menuAttempt: menuAttempt,
+				fallbackRevision: fallback,
+				err:              fmt.Errorf("could not queue the message: %w", err),
+			}
 		}
 		if !queued {
 			// Only settings commands queued nothing: the notice arrives as a
@@ -382,8 +394,9 @@ type queueResult struct {
 	rows     []session.QueuedMessage
 	err      error
 	// menuAttempt is zero for a typed prompt.
-	menuAttempt int
-	permission  promptPermission
+	menuAttempt      int
+	permission       promptPermission
+	fallbackRevision *uint64
 }
 
 // Only remote queue operations involve network I/O. Their rows arrive as
@@ -462,10 +475,19 @@ func (a *App) applyQueueResult(u queueResult) {
 	}
 	if u.err != nil {
 		if u.action == "enqueue" && u.menuAttempt == 0 {
-			a.restoreRefusedDraft(draft, u.images, independent)
 			if isNoActiveTurn(u.err) {
 				a.refreshRemoteControls()
 			}
+			// A definitive refusal means the server did not take this message.
+			// Never supersede a newer active turn or an in-flight local send.
+			if u.fallbackRevision != nil && errors.Is(u.err, session.ErrNoActiveTurn) &&
+				!a.turnActive && !a.switching && !a.shellActive &&
+				(!a.remoteTurnActive || a.remoteActivityRevision == *u.fallbackRevision) {
+				a.remoteTurnActive = false
+				a.sendAfterSettings(draft, independent, 0, u.permission)
+				return
+			}
+			a.restoreRefusedDraft(draft, u.images, independent)
 		}
 		a.appendStatus(roleWarning, u.err.Error())
 		return

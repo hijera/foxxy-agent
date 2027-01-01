@@ -5,8 +5,11 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -101,6 +104,45 @@ func TestLatestTemporaryToolsetOnFirstRemoteTurn(t *testing.T) {
 		}
 	default:
 		t.Fatal("no turn")
+	}
+}
+
+func TestOptionalLargePictureReachesAgent(t *testing.T) {
+	got := make(chan []llm.ImagePart, 1)
+	ts, _, _, sid := newPromptDeliveryServer(t, func(st *session.State) {
+		got <- st.TakePendingImageParts()
+	})
+	// Pad a tiny PNG past the provider limit without allocating a large bitmap.
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	data := append(raw.Bytes(), make([]byte, base64.StdEncoding.DecodedLen(llm.MaxPicturePayloadBytes))...)
+	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+	body := `{"model":"agent","input":"inspect","inline_files":[{"name":"big.png","data_url":"` + url + `"}]}`
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/responses", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-FoxxyCode-Session-ID", sid)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	_, _ = io.Copy(io.Discard, res.Body)
+	select {
+	case parts := <-got:
+		if len(parts) != 1 || parts[0].DataURL == "" || len(parts[0].DataURL) > llm.MaxPicturePayloadBytes {
+			t.Fatal("expected a smaller inline copy for the model")
+		}
+		original, err := os.ReadFile(parts[0].FilePath)
+		if err != nil || !bytes.Equal(original, data) {
+			t.Fatalf("original upload was not preserved: %v", err)
+		}
+	default:
+		t.Fatalf("agent did not run (HTTP %d)", res.StatusCode)
 	}
 }
 
