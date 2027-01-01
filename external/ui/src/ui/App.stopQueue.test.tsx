@@ -2309,6 +2309,27 @@ describe("a send the server never took keeps the prompt and its images", () => {
     expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
   });
 
+  test("leaving the start screen by history gives unsent files a draft", async () => {
+    await composeWithImages("original");
+    fireEvent.click(screen.getByRole("link", { name: "FoxxyCode agent home" }));
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    fireEvent.change(screen.getByTestId("composer-file-input"), {
+      target: { files: images() },
+    });
+    await screen.findByText("three.png");
+    await navigate(B);
+    expect(screen.queryByLabelText("Attached files")).not.toBeInTheDocument();
+    const drafts = JSON.parse(
+      localStorage.getItem("foxxycode_draft_sessions_v1") ?? "[]",
+    );
+    expect(drafts).toHaveLength(1);
+    await act(async () => {
+      history.replaceState(null, "", "/#/draft/" + drafts[0].localId);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await expectPromptBack("");
+  });
+
   test("a delayed first send cannot adopt another chat's files", async () => {
     const info = deferred<Response>();
     backend.override = (r) =>

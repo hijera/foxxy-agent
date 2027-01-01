@@ -965,6 +965,13 @@ export function App() {
   // Reuse the refusal path so reopening must verify the session's creation
   // time before it can recover any bytes, even if the id has been reused.
   const holdAttachedDraft = useStableHandler(() => {
+    if (!sessionId && !activeDraftId) {
+      // Leaving an unsent start screen by history navigation needs the
+      // same local draft id as a sidebar pick. A first send owns its files.
+      if (composerFiles.length && !firstSendSidRef.current)
+        persistComposerDraftBeforeLeave();
+      return;
+    }
     if (activeDraftId) {
       // Back/Forward bypass pickSession and goHome. Never recreate a
       // local draft that was just deleted or sent.
@@ -989,7 +996,7 @@ export function App() {
     if (!sessionId || sessionId !== firstSendSidRef.current)
       setComposerFiles(localDraftFilesRef.current.get(activeDraftId) ?? []);
     firstSendSidRef.current = "";
-    if (sessionId || activeDraftId) return holdAttachedDraft;
+    return holdAttachedDraft;
   }, [sessionId, activeDraftId, holdAttachedDraft]);
 
   function restoreSubmission(
@@ -5273,7 +5280,9 @@ export function App() {
     if (isRedundantSessionPick(id, sessionId)) {
       return;
     }
-    persistComposerDraftBeforeLeave();
+    // The layout cleanup assigns a new id to an attached start-screen
+    // draft on every navigation path. Do not assign a second one here.
+    if (activeDraftId || !composerFiles.length) persistComposerDraftBeforeLeave();
     reasoningDurationMsByContentRef.current = new Map();
     if (fadeOutTimerRef.current !== null) {
       clearTimeout(fadeOutTimerRef.current);
